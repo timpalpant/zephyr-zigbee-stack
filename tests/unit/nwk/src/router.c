@@ -2,6 +2,7 @@
 
 #include <errno.h>
 #include <zephyr/net_buf.h>
+#include <zephyr/settings/settings.h>
 #include <zephyr/ztest.h>
 #include <zzb/zzb.h>
 
@@ -31,6 +32,12 @@ static struct zzb_nwk_beacon beacon;
 static void beacon_copy(struct zzb_node *node, const uint8_t *payload, size_t len)
 {
 	zassert_equal(zzb_nwk_beacon_parse(payload, len, &beacon), ZZB_NWK_BEACON_LEN);
+}
+
+static void reset_calls(void)
+{
+	reset_fakes();
+	zzb_mlme_set_beacon_payload_fake.custom_fake = beacon_copy;
 }
 
 static void start(void)
@@ -70,7 +77,7 @@ static void send_data(uint16_t dst)
 
 ZTEST(zzb_nwk_router, test_start_sets_the_beacon)
 {
-	zzb_nwk_neighbor_parent(router)->beacon.depth = 2;
+	router->nwk.nib.depth = 3;
 	router->nwk.nib.update_id = 5;
 	start();
 
@@ -318,6 +325,7 @@ static void make_stranger(void)
 {
 	zzb_nwk_neighbor_remove(zzb_nwk_neighbor_parent(router));
 	zzb_nlme_set_short_addr(parent, DEVICE_SHORT);
+	zzb_nwk_save(router);
 	start();
 }
 
@@ -532,6 +540,262 @@ ZTEST(zzb_nwk_router, test_poll_of_a_child_needs_no_answer)
 	zassert_equal(zzb_mcps_data_req_fake.call_count, 0);
 }
 
+/* Makes node 1 a child of the router with a secure rejoin */
+static struct zzb_nwk_neighbor *make_child(uint8_t capability)
+{
+	make_stranger();
+	receive_rejoin_req(capability, true);
+	reset_calls();
+	return zzb_nwk_neighbor_find_ext(router, parent->eui64);
+}
+
+static void receive_ed_timeout_req(uint8_t timeout, uint8_t config)
+{
+	const struct zzb_nwk_hdr hdr = {
+		.type = ZZB_NWK_FRAME_CMD,
+		.flags = ZZB_NWK_SECURITY | ZZB_NWK_SRC_IEEE | ZZB_NWK_DST_IEEE,
+		.dst = CHILD_SHORT,
+		.src = DEVICE_SHORT,
+		.radius = 1,
+		.dst_ext = router->eui64,
+		.src_ext = parent->eui64,
+	};
+	const struct zzb_nwk_cmd cmd = {
+		.id = ZZB_NWK_CMD_ED_TIMEOUT_REQ,
+		.ed_timeout_req = {.timeout = timeout, .config = config},
+	};
+
+	receive_cmd(router, parent, &hdr, &cmd);
+}
+
+static void check_ed_timeout_rsp(int i, uint8_t status)
+{
+	struct zzb_nwk_hdr hdr;
+	struct zzb_nwk_cmd cmd;
+
+	zassert_equal(zzb_mcps_data_req_fake.call_count, i + 1);
+	parse_sent_cmd(i, parent, &hdr, &cmd);
+	zassert_equal(hdr.flags, ZZB_NWK_SECURITY | ZZB_NWK_SRC_IEEE | ZZB_NWK_DST_IEEE);
+	zassert_equal(hdr.dst, DEVICE_SHORT);
+	zassert_equal(hdr.dst_ext, parent->eui64);
+	zassert_equal(hdr.radius, 1);
+	zassert_equal(cmd.id, ZZB_NWK_CMD_ED_TIMEOUT_RSP);
+	zassert_equal(cmd.ed_timeout_rsp.status, status);
+	zassert_equal(cmd.ed_timeout_rsp.parent_info,
+		      ZZB_NWK_PARENT_POLL_KEEPALIVE | ZZB_NWK_PARENT_ED_TIMEOUT_KEEPALIVE);
+}
+
+static bool is_known(uint64_t ext_addr)
+{
+	return zzb_nwk_neighbor_find_ext(router, ext_addr) != NULL;
+}
+
+/* 10 s for timeout 0; each data request and each request starts it again */
+ZTEST(zzb_nwk_router, test_child_ages_after_its_timeout)
+{
+	make_child(CAP_SLEEPY);
+	receive_ed_timeout_req(0, 0);
+	check_ed_timeout_rsp(0, ZZB_NWK_ED_TIMEOUT_SUCCESS);
+	zassert_equal(sent[0].meta.flags, ZZB_FRAME_ACK_REQ | ZZB_FRAME_INDIRECT);
+
+	k_sleep(K_SECONDS(9));
+	zzb_mlme_poll_ind(router, DEVICE_SHORT, true);
+	k_sleep(K_SECONDS(9));
+	receive_ed_timeout_req(0, 0);
+	k_sleep(K_SECONDS(9));
+	zassert_true(is_known(parent->eui64));
+	k_sleep(K_SECONDS(2));
+	zassert_false(is_known(parent->eui64));
+	zassert_equal(zzb_mac_remove_child_fake.arg1_val, DEVICE_SHORT);
+	zassert_equal(zzb_nlme_leave_ind_fake.call_count, 0, "it can be on another parent");
+}
+
+/* nwkEndDeviceTimeoutDefault, 256 minutes, for a child that sends no request */
+ZTEST(zzb_nwk_router, test_default_timeout)
+{
+	make_child(CAP_MAINS);
+	k_sleep(K_MINUTES(255));
+	zassert_true(is_known(parent->eui64));
+	k_sleep(K_MINUTES(2));
+	zassert_false(is_known(parent->eui64));
+}
+
+ZTEST(zzb_nwk_router, test_invalid_timeout_request)
+{
+	struct zzb_nwk_neighbor *nb = make_child(CAP_MAINS);
+
+	receive_ed_timeout_req(15, 0);
+	check_ed_timeout_rsp(0, ZZB_NWK_ED_TIMEOUT_INCORRECT_VALUE);
+	receive_ed_timeout_req(0, 1);
+	check_ed_timeout_rsp(1, ZZB_NWK_ED_TIMEOUT_INCORRECT_VALUE);
+	zassert_equal(nb->timeout, ZZB_NWK_ED_TIMEOUT_DEFAULT);
+
+	nb->device_type = ZZB_NWK_DEVICE_ROUTER;
+	receive_ed_timeout_req(0, 0);
+	zassert_equal(zzb_mcps_data_req_fake.call_count, 2, "a router has no timeout");
+}
+
+ZTEST(zzb_nwk_router, test_router_child_does_not_age)
+{
+	make_child(CAP_ROUTER);
+	k_sleep(K_MINUTES(300));
+	zassert_true(is_known(parent->eui64));
+}
+
+/* A device that does not get the network key; its data requests do not keep its entry */
+ZTEST(zzb_nwk_router, test_unauthenticated_child_is_removed)
+{
+	uint16_t addr;
+
+	start();
+	addr = associate(NEW_EUI64, CAP_SLEEPY)->short_addr;
+	associate(NEW_EUI64 + 1, CAP_ROUTER);
+	k_sleep(K_SECONDS(55));
+	zzb_mlme_poll_ind(router, addr, false);
+	zassert_true(is_known(NEW_EUI64));
+	k_sleep(K_SECONDS(10));
+	zassert_false(is_known(NEW_EUI64));
+	zassert_false(is_known(NEW_EUI64 + 1));
+}
+
+/* A child that leaves reports it; one that does not is removed after 10 s */
+ZTEST(zzb_nwk_router, test_remove_child)
+{
+	struct zzb_nwk_hdr hdr;
+	struct zzb_nwk_cmd cmd;
+
+	zassert_equal(zzb_nlme_remove_child_req(router, parent->eui64, false), -ENOTCONN);
+	make_child(CAP_SLEEPY);
+	zassert_equal(zzb_nlme_remove_child_req(router, NEW_EUI64, false), -ENOENT);
+
+	zassert_ok(zzb_nlme_remove_child_req(router, parent->eui64, false));
+	zassert_equal(sent[0].meta.flags, ZZB_FRAME_ACK_REQ | ZZB_FRAME_INDIRECT);
+	parse_sent_cmd(0, parent, &hdr, &cmd);
+	zassert_equal(hdr.dst, DEVICE_SHORT);
+	zassert_equal(cmd.id, ZZB_NWK_CMD_LEAVE);
+	zassert_equal(cmd.leave_options, ZZB_NWK_LEAVE_REQUEST);
+
+	k_sleep(K_SECONDS(8));
+	zzb_mlme_poll_ind(router, DEVICE_SHORT, true);
+	zassert_true(is_known(parent->eui64));
+	zassert_equal(zzb_nlme_leave_ind_fake.call_count, 0);
+	k_sleep(K_SECONDS(3));
+	zassert_false(is_known(parent->eui64));
+	zassert_equal(zzb_nlme_leave_ind_fake.call_count, 1);
+	zassert_equal(zzb_nlme_leave_ind_fake.arg1_val, parent->eui64);
+}
+
+static int reboot(void)
+{
+	int err = nwk_reboot();
+
+	zzb_mlme_set_beacon_payload_fake.custom_fake = beacon_copy;
+	return err;
+}
+
+/* Children with the network key are known after a restart, with their whole timeout to go */
+ZTEST(zzb_nwk_router, test_children_survive_a_restart)
+{
+	struct zzb_nwk_neighbor *nb;
+
+	router->nwk.nib.depth = 4;
+	make_child(CAP_SLEEPY);
+	associate(NEW_EUI64, CAP_SLEEPY);
+	receive_ed_timeout_req(0, 0);
+	k_sleep(K_SECONDS(8));
+
+	zassert_ok(reboot());
+	nb = zzb_nwk_neighbor_find_ext(router, parent->eui64);
+	zassert_not_null(nb);
+	zassert_equal(nb->relationship, ZZB_NWK_REL_CHILD);
+	zassert_equal(nb->short_addr, DEVICE_SHORT);
+	zassert_equal(nb->capability, CAP_SLEEPY);
+	zassert_equal(nb->device_type, ZZB_NWK_DEVICE_END_DEVICE);
+	zassert_equal(zzb_mac_add_child_fake.call_count, 1);
+	zassert_equal(zzb_mac_add_child_fake.arg1_val, DEVICE_SHORT);
+	zassert_false(is_known(NEW_EUI64), "it has no network key");
+
+	start();
+	zassert_equal(beacon.depth, 4);
+	k_sleep(K_SECONDS(8));
+	zassert_true(is_known(parent->eui64));
+	k_sleep(K_SECONDS(3));
+	zassert_false(is_known(parent->eui64));
+
+	zassert_ok(reboot());
+	zassert_false(is_known(parent->eui64), "the record still has it");
+}
+
+ZTEST(zzb_nwk_router, test_authenticated_child_is_saved)
+{
+	make_stranger();
+	receive_rejoin_req(CAP_MAINS, false);
+	zassert_ok(reboot());
+	zassert_false(is_known(parent->eui64));
+
+	start();
+	receive_rejoin_req(CAP_MAINS, false);
+	receive_ed_timeout_req(ZZB_NWK_ED_TIMEOUT_DEFAULT, 0);
+	zassert_ok(reboot());
+	zassert_true(is_known(parent->eui64));
+}
+
+ZTEST(zzb_nwk_router, test_router_records)
+{
+	uint8_t rec[16];
+
+	make_child(CAP_MAINS);
+	zassert_equal(load_record("nwk/router", rec, sizeof(rec)), 14);
+	router->router = false;
+	zassert_ok(reboot());
+	zassert_false(is_known(parent->eui64), "an end device has no children");
+
+	router->router = true;
+	zassert_ok(settings_save_one("zzb/0/nwk/router", rec, 13));
+	zassert_equal(reboot(), -EINVAL);
+
+	zassert_ok(zzb_nlme_reset_req(router));
+	zassert_equal(load_record("nwk/router", rec, sizeof(rec)), 0);
+}
+
+/* All neighbors hear a router that leaves */
+ZTEST(zzb_nwk_router, test_router_leaves_by_broadcast)
+{
+	start();
+	zzb_nwk_neighbor_remove(zzb_nwk_neighbor_parent(router));
+	zassert_ok(zzb_nlme_leave_req(router, false));
+	zassert_equal(sent[0].meta.dst.short_addr, 0xffff);
+	zassert_equal(sent[0].meta.flags, 0);
+
+	zzb_mcps_data_conf(router, sent[0].meta.handle, ZZB_MAC_STATUS_SUCCESS);
+	zassert_equal(zzb_nlme_leave_conf_fake.call_count, 1);
+	zassert_equal(zzb_mac_stop_parent_fake.call_count, 1);
+}
+
+/* A router stays on the network without its parent */
+ZTEST(zzb_nwk_router, test_parent_leaves)
+{
+	const struct zzb_nwk_hdr hdr = {
+		.type = ZZB_NWK_FRAME_CMD,
+		.flags = ZZB_NWK_SECURITY | ZZB_NWK_SRC_IEEE,
+		.dst = 0xfffd,
+		.src = PARENT_SHORT,
+		.radius = 1,
+		.src_ext = parent->eui64,
+	};
+	const struct zzb_nwk_cmd cmd = {.id = ZZB_NWK_CMD_LEAVE};
+
+	receive_cmd(router, parent, &hdr, &cmd);
+	zassert_is_null(zzb_nwk_neighbor_parent(router));
+	zassert_equal(zzb_nlme_nwk_status_ind_fake.call_count, 0);
+
+	zassert_ok(reboot());
+	zassert_equal(router->nwk.nib.short_addr, CHILD_SHORT);
+	zassert_equal(router->nwk.nib.ext_pan_id, EXT_PAN_ID);
+	zassert_is_null(zzb_nwk_neighbor_parent(router));
+	start();
+}
+
 ZTEST(zzb_nwk_router, test_child_leaves)
 {
 	const struct zzb_nwk_hdr hdr = {
@@ -596,10 +860,16 @@ ZTEST(zzb_nwk_router, test_router_keeps_its_children_when_it_changes_parent)
 	start();
 	associate(NEW_EUI64, CAP_SLEEPY);
 	nb->beacon.update_id = 6;
+	nb->beacon.depth = 2;
 	zzb_nwk_become_child(router, nb);
 
 	zassert_not_null(zzb_nwk_neighbor_find_ext(router, NEW_EUI64));
 	zassert_equal(beacon.update_id, 6);
+	zassert_equal(beacon.depth, 3);
+
+	nb->beacon.depth = ZZB_NWK_MAX_DEPTH;
+	zzb_nwk_become_child(router, nb);
+	zassert_equal(beacon.depth, ZZB_NWK_MAX_DEPTH);
 }
 
 /* The parent of a router has capacity for routers */
@@ -643,8 +913,7 @@ static void *setup(void)
 
 static void before(void *fixture)
 {
-	reset_fakes();
-	zzb_mlme_set_beacon_payload_fake.custom_fake = beacon_copy;
+	reset_calls();
 	pair_nodes(router, parent);
 	router->router = true;
 }

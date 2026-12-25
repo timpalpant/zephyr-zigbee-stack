@@ -44,9 +44,11 @@ zephyr_library_sources_ifdef(CONFIG_ZZB_NWK
 if(CONFIG_ZZB_ROUTER_CAPABLE AND CONFIG_ZZB_NWK)
   zephyr_library_sources(
     nwk/router/addr_alloc.c
+    nwk/router/aging.c
     nwk/router/child.c
     nwk/router/child_rejoin.c
     nwk/router/start.c
+    nwk/router/store.c
   )
 endif()
 if(CONFIG_ZZB_NWK OR CONFIG_ZZB_APS)

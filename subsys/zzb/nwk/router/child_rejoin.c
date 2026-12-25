@@ -72,6 +72,8 @@ void zzb_nwk_rejoin_req_rx(struct zzb_node *node, const struct zzb_nwk_hdr *hdr,
 	memcpy(nb->in_fc, in_fc, sizeof(nb->in_fc));
 	if (secure) {
 		nb->relationship = ZZB_NWK_REL_CHILD;
+		zzb_nwk_child_alive(node, nb);
+		zzb_nwk_router_save(node);
 	}
 
 	if (send_response(node, hdr, nb->short_addr, ZZB_MAC_STATUS_SUCCESS) != 0) {
@@ -83,7 +85,7 @@ void zzb_nwk_rejoin_req_rx(struct zzb_node *node, const struct zzb_nwk_hdr *hdr,
 			  ZZB_NWK_JOIN_REJOIN, secure);
 }
 
-void zzb_nwk_send_rejoin(struct zzb_node *node, uint16_t short_addr)
+int zzb_nwk_send_leave_req(struct zzb_node *node, uint16_t short_addr, bool rejoin)
 {
 	struct zzb_nwk_hdr hdr = {
 		.flags = ZZB_NWK_SECURITY | ZZB_NWK_SRC_IEEE,
@@ -92,18 +94,30 @@ void zzb_nwk_send_rejoin(struct zzb_node *node, uint16_t short_addr)
 	};
 	const struct zzb_nwk_cmd cmd = {
 		.id = ZZB_NWK_CMD_LEAVE,
-		.leave_options = ZZB_NWK_LEAVE_REQUEST | ZZB_NWK_LEAVE_REJOIN,
+		.leave_options = ZZB_NWK_LEAVE_REQUEST | (rejoin ? ZZB_NWK_LEAVE_REJOIN : 0),
 	};
 
+	return zzb_nwk_send_cmd(node, &hdr, &cmd, short_addr, true);
+}
+
+void zzb_nwk_send_rejoin(struct zzb_node *node, uint16_t short_addr)
+{
 	if (node->nwk.started && node->nwk.op == ZZB_NWK_OP_NONE) {
-		zzb_nwk_send_cmd(node, &hdr, &cmd, short_addr, true);
+		zzb_nwk_send_leave_req(node, short_addr, true);
 	}
 }
 
 void zzb_mlme_poll_ind(struct zzb_node *node, uint16_t short_addr, bool waiting)
 {
+	struct zzb_nwk_neighbor *nb = zzb_nwk_neighbor_find_short(node, short_addr);
+
+	if (nb != NULL) {
+		zzb_nwk_child_alive(node, nb);
+		return;
+	}
+
 	/* The frame that waits can be the response to a rejoin that changes the address */
-	if (!waiting && zzb_nwk_neighbor_find_short(node, short_addr) == NULL) {
+	if (!waiting) {
 		zzb_nwk_send_rejoin(node, short_addr);
 	}
 }

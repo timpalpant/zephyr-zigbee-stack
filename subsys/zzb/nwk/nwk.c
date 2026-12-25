@@ -24,6 +24,7 @@ void zzb_nwk_init(struct zzb_node *node)
 	k_work_cancel_delayable(&node->nwk.timer);
 	k_work_cancel_delayable(&node->nwk.poll_timer);
 	k_work_cancel_delayable(&node->nwk.permit_timer);
+	k_work_cancel_delayable(&node->nwk.aging);
 	node->nwk = (struct zzb_nwk){0};
 	node->nwk.nib = (struct zzb_nib){
 		.pan_id = 0xffff,
@@ -295,6 +296,9 @@ static int rx_frame(struct zzb_node *node, struct net_buf *buf, struct zzb_nwk_h
 		     : NULL;
 	if (nb != NULL) {
 		nb->lqi = meta->lqi;
+		if (IS_ENABLED(CONFIG_ZZB_ROUTER_CAPABLE)) {
+			zzb_nwk_child_alive(node, nb);
+		}
 	}
 
 	return hdr_len;
@@ -328,6 +332,12 @@ static void rx_cmd(struct zzb_node *node, struct net_buf *buf, const struct zzb_
 		break;
 	case ZZB_NWK_CMD_REJOIN_RSP:
 		zzb_nwk_rejoin_rsp_rx(node, hdr, &cmd, mac_src);
+		break;
+	case ZZB_NWK_CMD_ED_TIMEOUT_REQ:
+		if (IS_ENABLED(CONFIG_ZZB_ROUTER_CAPABLE)) {
+			zzb_nwk_ed_timeout_req_rx(node, hdr, &cmd, mac_src);
+		}
+
 		break;
 	case ZZB_NWK_CMD_ED_TIMEOUT_RSP:
 		zzb_nwk_ed_timeout_rsp_rx(node, hdr, &cmd, mac_src);

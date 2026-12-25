@@ -7,6 +7,7 @@
 #include "common/buf.h"
 #include "common/node.h"
 #include "nwk/nwk.h"
+#include "nwk/router/router.h"
 #include "sec/aux_hdr.h"
 #include "sec/ccm.h"
 #include "sec/key_cache.h"
@@ -139,6 +140,9 @@ int zzb_nwk_unsecure(struct zzb_node *node, struct net_buf *buf, size_t hdr_len)
 	/* R22 4.3.1.2 step 8 */
 	if (nb->relationship == ZZB_NWK_REL_UNAUTH_CHILD) {
 		nb->relationship = ZZB_NWK_REL_CHILD;
+		if (IS_ENABLED(CONFIG_ZZB_ROUTER_CAPABLE)) {
+			zzb_nwk_router_save(node);
+		}
 	}
 
 	if (slot == nib->newest_key && slot != nib->active_key) {

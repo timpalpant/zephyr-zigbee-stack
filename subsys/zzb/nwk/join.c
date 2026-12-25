@@ -279,6 +279,7 @@ void zzb_nwk_become_child(struct zzb_node *node, struct zzb_nwk_neighbor *parent
 	nib->pan_id = parent->pan_id;
 	nib->update_id = parent->beacon.update_id;
 	nib->channel = parent->channel;
+	nib->depth = MIN(parent->beacon.depth + 1, ZZB_NWK_MAX_DEPTH);
 	zzb_nwk_poll_start(node);
 	if (IS_ENABLED(CONFIG_ZZB_ROUTER_CAPABLE) && node->nwk.started) {
 		zzb_nwk_beacon_update(node);

@@ -8,6 +8,8 @@
 #include "nwk/nwk.h"
 #include "nwk/router/router.h"
 
+#define MAC_BROADCAST 0xffff
+
 void zzb_nwk_reset(struct zzb_node *node)
 {
 	struct zzb_nwk *nwk = &node->nwk;
@@ -48,9 +50,10 @@ int zzb_nlme_reset_req(struct zzb_node *node)
 	return 0;
 }
 
-/* R22 3.6.1.10.1: to 0xfffd, through the parent */
-static int send_leave(struct zzb_node *node, const struct zzb_nwk_neighbor *parent, bool rejoin)
+/* R22 3.6.1.10.1: to 0xfffd, from an end device through the parent */
+static int send_leave(struct zzb_node *node, bool rejoin)
 {
+	const struct zzb_nwk_neighbor *parent = zzb_nwk_neighbor_parent(node);
 	struct zzb_nwk_hdr hdr = {
 		.flags = ZZB_NWK_SECURITY | ZZB_NWK_SRC_IEEE,
 		.dst = 0xfffd,
@@ -61,24 +64,27 @@ static int send_leave(struct zzb_node *node, const struct zzb_nwk_neighbor *pare
 		.leave_options = rejoin ? ZZB_NWK_LEAVE_REJOIN : 0,
 	};
 
-	return zzb_nwk_send_cmd(node, &hdr, &cmd, parent->short_addr, true);
+	if (node->router) {
+		return zzb_nwk_send_cmd(node, &hdr, &cmd, MAC_BROADCAST, false);
+	}
+
+	return parent ? zzb_nwk_send_cmd(node, &hdr, &cmd, parent->short_addr, true) : -ENOTCONN;
 }
 
 int zzb_nlme_leave_req(struct zzb_node *node, bool rejoin)
 {
 	struct zzb_nwk *nwk = &node->nwk;
-	const struct zzb_nwk_neighbor *parent = zzb_nwk_neighbor_parent(node);
 	int err;
 
 	if (nwk->op != ZZB_NWK_OP_NONE) {
 		return -EBUSY;
 	}
 
-	if (nwk->nib.ext_pan_id == 0 || parent == NULL) {
+	if (nwk->nib.ext_pan_id == 0) {
 		return -ENOTCONN;
 	}
 
-	err = send_leave(node, parent, rejoin);
+	err = send_leave(node, rejoin);
 	if (err) {
 		return err;
 	}
@@ -116,12 +122,11 @@ void zzb_nwk_leave_conf(struct zzb_node *node, enum zzb_mac_status status)
 }
 
 /* R22 3.6.1.10.3.1: the node leaves as for NLME-LEAVE.request, whatever the status */
-static void leave_on_request(struct zzb_node *node, const struct zzb_nwk_neighbor *parent,
-			     bool rejoin)
+static void leave_on_request(struct zzb_node *node, bool rejoin)
 {
 	struct zzb_nwk *nwk = &node->nwk;
 
-	if (send_leave(node, parent, rejoin) != 0) {
+	if (send_leave(node, rejoin) != 0) {
 		leave_locally(node, rejoin);
 		zzb_nlme_leave_ind(node, 0, rejoin);
 		return;
@@ -133,8 +138,8 @@ static void leave_on_request(struct zzb_node *node, const struct zzb_nwk_neighbo
 }
 
 /*
- * A parent that leaves without its children takes only itself off the network; the node reports
- * the lost parent, so BDB rejoins another one
+ * A parent that leaves without its children takes only itself off the network; an end device
+ * reports the lost parent, so BDB rejoins another one
  */
 static void neighbor_left(struct zzb_node *node, struct zzb_nwk_neighbor *nb, bool rejoin)
 {
@@ -149,7 +154,9 @@ static void neighbor_left(struct zzb_node *node, struct zzb_nwk_neighbor *nb, bo
 	}
 
 	zzb_nlme_leave_ind(node, ext_addr, rejoin);
-	if (parent) {
+	if (parent && node->router) {
+		zzb_nwk_save(node);
+	} else if (parent) {
 		zzb_nlme_nwk_status_ind(node, ZZB_NWK_CODE_PARENT_LINK_FAILURE, short_addr);
 	}
 }
@@ -165,7 +172,7 @@ void zzb_nwk_leave_rx(struct zzb_node *node, const struct zzb_nwk_hdr *hdr,
 	if (cmd->leave_options & ZZB_NWK_LEAVE_REQUEST) {
 		if (from_parent && hdr->dst == node->nwk.nib.short_addr &&
 		    node->nwk.op == ZZB_NWK_OP_NONE) {
-			leave_on_request(node, parent, rejoin);
+			leave_on_request(node, rejoin);
 		}
 
 		return;

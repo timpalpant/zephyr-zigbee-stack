@@ -31,14 +31,27 @@ struct zzb_node;
 /* nwkNetworkBroadcastDeliveryTime at 2.4 GHz (R22 3.5.2.1) */
 #define ZZB_NWK_BROADCAST_DELIVERY_MS 9000
 
-/* Default radius: 2 * nwkMaxDepth (15 for the Zigbee PRO stack profile) */
-#define ZZB_NWK_DEFAULT_RADIUS 30
+/* nwkMaxDepth of the Zigbee PRO stack profile, and the default radius of twice its value */
+#define ZZB_NWK_MAX_DEPTH      15
+#define ZZB_NWK_DEFAULT_RADIUS (2 * ZZB_NWK_MAX_DEPTH)
 
 /* Capability Information (R22 Table 3-62) */
 #define ZZB_NWK_CAP_ROUTER     BIT(1)
 #define ZZB_NWK_CAP_MAINS      BIT(2)
 #define ZZB_NWK_CAP_RX_ON_IDLE BIT(3)
 #define ZZB_NWK_CAP_ALLOC_ADDR BIT(7)
+
+/* The device timeout of R22 Table 3.52 in seconds, for the values 0 to 14 */
+#define ZZB_NWK_ED_TIMEOUT_S(timeout) ((timeout) == 0 ? 10 : 60 * BIT(timeout))
+#define ZZB_NWK_ED_TIMEOUT_MAX        14
+/* nwkEndDeviceTimeoutDefault, 256 minutes */
+#define ZZB_NWK_ED_TIMEOUT_DEFAULT    8
+
+/* Status of the End Device Timeout Response */
+enum zzb_nwk_ed_timeout_status {
+	ZZB_NWK_ED_TIMEOUT_SUCCESS = 0x00,
+	ZZB_NWK_ED_TIMEOUT_INCORRECT_VALUE = 0x01,
+};
 
 /* nwkParentInformation (R22 Table 3-55) */
 #define ZZB_NWK_PARENT_POLL_KEEPALIVE       BIT(0)
@@ -86,6 +99,8 @@ struct zzb_nib {
 	uint64_t ext_pan_id;
 	uint8_t seq;
 	uint8_t update_id;
+	/* Hops to the coordinator when the node joined, at most ZZB_NWK_MAX_DEPTH */
+	uint8_t depth;
 	uint8_t capability;
 	uint8_t parent_info;
 	/* The channel of the network, as in nwkMacInterfaceTable */
@@ -121,6 +136,11 @@ struct zzb_nwk_neighbor {
 	/* Capability Information of a child, and its receiver on when idle bit */
 	uint8_t capability;
 	bool rx_on_when_idle;
+	/* Device timeout of a child (R22 Table 3.52), and k_uptime_get() at its end */
+	uint8_t timeout;
+	int64_t expires;
+	/* A leave command is on its way to the child */
+	bool leaving;
 	uint8_t lqi;
 	/* Lowest accepted incoming frame counter per key slot (R22 4.3.1.2 step 6) */
 	uint32_t in_fc[2];
@@ -202,6 +222,8 @@ struct zzb_nwk {
 	bool started;
 	/* The sender of the current frame, verified by a router that has no entry for it */
 	struct zzb_nwk_neighbor stranger;
+	/* Removes children whose timeout has ended */
+	struct k_work_delayable aging;
 	/* Ends permit joining */
 	struct k_work_delayable permit_timer;
 };
@@ -381,11 +403,18 @@ void zzb_nlme_join_ind(struct zzb_node *node, uint16_t short_addr, uint64_t ext_
 		       uint8_t capability, enum zzb_nwk_join_method method, bool secure);
 
 /*
- * NLME-LEAVE.request of an end device, which removes itself and has no children. Returns -EBUSY
- * while an NLME procedure runs, -ENOTCONN off a network or without a parent, or an error of
- * zzb_nwk_send_cmd(), -ENOENT without a network key.
+ * NLME-LEAVE.request for the node itself; a router does not ask its children to leave. Returns
+ * -EBUSY while an NLME procedure runs, -ENOTCONN off a network or, on an end device, without a
+ * parent, or an error of zzb_nwk_send_cmd(), -ENOENT without a network key.
  */
 int zzb_nlme_leave_req(struct zzb_node *node, bool rejoin);
+
+/*
+ * NLME-LEAVE.request for the child ext_addr. NLME-LEAVE.indication follows when the child has
+ * left, or after 10 s. Returns -ENOTCONN on a router that is not started, -ENOENT without such a
+ * child, or an error of zzb_nwk_send_cmd().
+ */
+int zzb_nlme_remove_child_req(struct zzb_node *node, uint64_t ext_addr, bool rejoin);
 
 /* Defined by BDB. status is the status of MCPS-DATA.confirm of the leave command. */
 void zzb_nlme_leave_conf(struct zzb_node *node, uint8_t status);
@@ -458,7 +487,7 @@ void zzb_nwk_start_join(struct zzb_node *node, uint64_t ext_pan_id, uint8_t capa
 /* The suitable parent with the highest LQI, or NULL */
 struct zzb_nwk_neighbor *zzb_nwk_select_parent(struct zzb_node *node, bool rejoin);
 
-/* Removes the neighbor entries except parent and the children of the node; the NIB takes its network */
+/* The NIB takes the network of parent. Only parent and the children of the node stay neighbors. */
 void zzb_nwk_become_child(struct zzb_node *node, struct zzb_nwk_neighbor *parent);
 
 void zzb_nwk_rejoin_init(struct zzb_node *node);

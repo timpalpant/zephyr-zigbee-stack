@@ -125,7 +125,7 @@ static int tx(const struct device *dev, enum ieee802154_tx_mode mode, struct net
 	return 0;
 }
 
-static const struct ieee802154_radio_api api = {
+static DEVICE_API(ieee802154_radio, api) = {
 	.get_capabilities = get_capabilities,
 	.cca = nop,
 	.start = nop,

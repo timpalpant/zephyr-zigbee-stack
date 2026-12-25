@@ -23,7 +23,7 @@ FAKE_VOID_FUNC(zzb_radio_rx, struct zzb_radio_port *, struct net_buf *);
 FAKE_VOID_FUNC(zzb_radio_tx_done, struct zzb_radio_port *, struct net_buf *, enum zzb_mac_status,
 	       bool);
 
-static const struct ieee802154_radio_api radio_api = {
+static DEVICE_API(ieee802154_radio, radio_api) = {
 	.get_capabilities = radio_get_caps,
 	.cca = radio_cca,
 	.tx = radio_tx,

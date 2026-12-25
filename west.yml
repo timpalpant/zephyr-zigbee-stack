@@ -2,13 +2,13 @@
 
 manifest:
   remotes:
-    - name: zephyrproject-rtos
-      url-base: https://github.com/zephyrproject-rtos
+    - name: timpalpant
+      url-base: https://github.com/timpalpant
 
   projects:
     - name: zephyr
-      remote: zephyrproject-rtos
-      revision: v4.4.2
+      remote: timpalpant
+      revision: 967e7be1f80eb3abe63c9a3085f98615a5506359
       import:
         name-allowlist:
           - cmsis_6

@@ -692,14 +692,14 @@ static void key_handler(struct k_work *work)
 
 static void set_filter(enum ieee802154_filter_type type, struct ieee802154_filter filter)
 {
-	const struct ieee802154_radio_api *api = fake_radios[0]->api;
+	const struct ieee802154_radio_driver_api *api = fake_radios[0]->api;
 
 	zassert_ok(api->filter(fake_radios[0], true, type, &filter));
 }
 
 void parent_start(uint16_t short_addr, uint64_t eui64, uint16_t child_addr, uint8_t parent_info)
 {
-	const struct ieee802154_radio_api *api = fake_radios[0]->api;
+	const struct ieee802154_radio_driver_api *api = fake_radios[0]->api;
 	uint8_t ieee_addr[8];
 
 	parent.short_addr = short_addr;
@@ -943,7 +943,7 @@ void parent_send_mgmt_leave(bool rejoin)
 
 void parent_set_channel(uint8_t channel)
 {
-	const struct ieee802154_radio_api *api = fake_radios[0]->api;
+	const struct ieee802154_radio_driver_api *api = fake_radios[0]->api;
 
 	zassert_ok(api->set_channel(fake_radios[0], channel));
 }

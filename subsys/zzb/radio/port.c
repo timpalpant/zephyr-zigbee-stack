@@ -47,7 +47,7 @@ static void backoff(uint8_t be)
 /* One CCA and, on a free channel, the frame. Returns -EBUSY on a busy channel. */
 static int try_tx(struct zzb_radio_port *port, struct net_buf *buf)
 {
-	const struct ieee802154_radio_api *api = port->dev->api;
+	const struct ieee802154_radio_driver_api *api = port->dev->api;
 	int err;
 
 	if (port->hw_csma) {
@@ -130,7 +130,7 @@ static void rx_handler(struct k_work *work)
 
 int zzb_radio_init(struct zzb_radio_port *port, const struct device *dev)
 {
-	const struct ieee802154_radio_api *api = dev->api;
+	const struct ieee802154_radio_driver_api *api = dev->api;
 	enum ieee802154_hw_caps caps = api->get_capabilities(dev);
 
 	if (!(caps & IEEE802154_HW_TX_RX_ACK)) {

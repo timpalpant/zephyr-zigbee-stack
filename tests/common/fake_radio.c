@@ -252,7 +252,7 @@ static int fake_tx(const struct device *dev, enum ieee802154_tx_mode mode, struc
 	return 0;
 }
 
-static const struct ieee802154_radio_api api = {
+static DEVICE_API(ieee802154_radio, api) = {
 	.iface_api.init = iface_init,
 	.get_capabilities = get_capabilities,
 	.start = start,

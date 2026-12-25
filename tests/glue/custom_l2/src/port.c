@@ -60,7 +60,7 @@ static enum zzb_mac_status transmit(int from, const uint8_t *frame, size_t len)
 
 static void set_filter(enum ieee802154_filter_type type, const struct ieee802154_filter *filter)
 {
-	const struct ieee802154_radio_api *api = fake_radios[1]->api;
+	const struct ieee802154_radio_driver_api *api = fake_radios[1]->api;
 
 	zassert_ok(api->filter(fake_radios[1], true, type, filter));
 }
@@ -110,7 +110,7 @@ ZTEST(zzb_radio_custom_l2, test_frame_for_other_address_gives_no_ack)
 
 ZTEST(zzb_radio_custom_l2, test_stopped_radio_receives_after_start)
 {
-	const struct ieee802154_radio_api *api = fake_radios[1]->api;
+	const struct ieee802154_radio_driver_api *api = fake_radios[1]->api;
 
 	zassert_ok(api->stop(fake_radios[1]));
 	zassert_false(fake_radio_rx_on(1));
@@ -125,7 +125,7 @@ ZTEST(zzb_radio_custom_l2, test_stopped_radio_receives_after_start)
 /* As on esp32, RxOnWhenIdle FALSE turns the receiver off only after the next TX */
 ZTEST(zzb_radio_custom_l2, test_rx_on_when_idle_false_turns_the_receiver_off_after_tx)
 {
-	const struct ieee802154_radio_api *api = fake_radios[1]->api;
+	const struct ieee802154_radio_driver_api *api = fake_radios[1]->api;
 	const struct ieee802154_config config = {.rx_on_when_idle = false};
 
 	zassert_ok(api->configure(fake_radios[1], IEEE802154_CONFIG_RX_ON_WHEN_IDLE, &config));

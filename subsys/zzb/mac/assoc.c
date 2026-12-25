@@ -9,6 +9,9 @@
 #include "mac/frame.h"
 #include "mac/mac.h"
 
+/* Short addresses from 0xfff8 are broadcast or reserved */
+#define FIRST_SPECIAL_ADDR 0xfff8
+
 /* First form of R22 Tables D-1 and D-2: source PAN ID 0xffff, extended source address */
 static void send_cmd(struct zzb_node *node, const struct zzb_mac_cmd *cmd)
 {
@@ -105,12 +108,13 @@ void zzb_mac_assoc_timeout(struct zzb_node *node)
 void zzb_mac_assoc_rx(struct zzb_node *node, struct net_buf *buf)
 {
 	struct zzb_mac *mac = &node->mac;
-	uint64_t src = zzb_frame_meta(buf)->src.ext_addr;
+	struct zzb_mac_addr src = zzb_frame_meta(buf)->src;
 	struct zzb_mac_cmd cmd;
 	int len = zzb_mac_cmd_parse(buf->data, buf->len, &cmd);
 
 	net_buf_unref(buf);
-	if (len < 0 || cmd.id != ZZB_MAC_CMD_ASSOC_RSP) {
+	/* The response has the extended source address of the coordinator (R22 Table D-3) */
+	if (len < 0 || cmd.id != ZZB_MAC_CMD_ASSOC_RSP || src.mode != ZZB_MAC_ADDR_EXT) {
 		return;
 	}
 
@@ -119,8 +123,12 @@ void zzb_mac_assoc_rx(struct zzb_node *node, struct net_buf *buf)
 		return;
 	}
 
+	if (cmd.assoc_rsp.short_addr >= FIRST_SPECIAL_ADDR) {
+		return;
+	}
+
 	mac->short_addr = cmd.assoc_rsp.short_addr;
-	mac->coord_ext_addr = src;
+	mac->coord_ext_addr = src.ext_addr;
 	zzb_mac_set_radio_short_addr(node, mac->short_addr);
 	end_assoc(node, mac->short_addr, ZZB_MAC_STATUS_SUCCESS);
 }

@@ -34,6 +34,21 @@ static const uint8_t assoc_rsp_full[] = {0x63, 0xcc, 0x10, 0x62, 0x1a, 0x77, 0x6
 					 0x33, 0x22, 0x11, 0x00, 0x08, 0x07, 0x06, 0x05, 0x04,
 					 0x03, 0x02, 0x01, 0x02, 0xff, 0xff, 0x01};
 
+/* Successful, with the short address 0xfff8, the first that no device can have */
+static const uint8_t assoc_rsp_reserved[] = {0x63, 0xcc, 0x10, 0x62, 0x1a, 0x77, 0x66, 0x55, 0x44,
+					     0x33, 0x22, 0x11, 0x00, 0x08, 0x07, 0x06, 0x05, 0x04,
+					     0x03, 0x02, 0x01, 0x02, 0xf8, 0xff, 0x00};
+
+/* Successful, with 0xfffe: associated without a short address (802.15.4-2006 7.3.2.2) */
+static const uint8_t assoc_rsp_no_addr[] = {0x63, 0xcc, 0x10, 0x62, 0x1a, 0x77, 0x66, 0x55, 0x44,
+					    0x33, 0x22, 0x11, 0x00, 0x08, 0x07, 0x06, 0x05, 0x04,
+					    0x03, 0x02, 0x01, 0x02, 0xfe, 0xff, 0x00};
+
+/* Successful, with the short source address of the parent */
+static const uint8_t assoc_rsp_short_src[] = {0x63, 0x8c, 0x10, 0x62, 0x1a, 0x77, 0x66,
+					      0x55, 0x44, 0x33, 0x22, 0x11, 0x00, 0x00,
+					      0x00, 0x02, 0x78, 0x56, 0x00};
+
 static void set_reply(const uint8_t *frame, size_t len)
 {
 	parent.pending = true;
@@ -83,6 +98,7 @@ ZTEST(zzb_mac_assoc, test_association_failures_reset_pan_id)
 		int lost;
 		bool pending;
 		const uint8_t *reply;
+		size_t len;
 		enum zzb_mac_status status;
 		int sent;
 	} cases[] = {
@@ -91,13 +107,29 @@ ZTEST(zzb_mac_assoc, test_association_failures_reset_pan_id)
 		{.pending = true, .status = ZZB_MAC_STATUS_NO_DATA, .sent = 2},
 		{.pending = true,
 		 .reply = assoc_rsp_full,
+		 .len = sizeof(assoc_rsp_full),
 		 .status = ZZB_MAC_STATUS_PAN_AT_CAPACITY,
+		 .sent = 2},
+		{.pending = true,
+		 .reply = assoc_rsp_reserved,
+		 .len = sizeof(assoc_rsp_reserved),
+		 .status = ZZB_MAC_STATUS_NO_DATA,
+		 .sent = 2},
+		{.pending = true,
+		 .reply = assoc_rsp_no_addr,
+		 .len = sizeof(assoc_rsp_no_addr),
+		 .status = ZZB_MAC_STATUS_NO_DATA,
+		 .sent = 2},
+		{.pending = true,
+		 .reply = assoc_rsp_short_src,
+		 .len = sizeof(assoc_rsp_short_src),
+		 .status = ZZB_MAC_STATUS_NO_DATA,
 		 .sent = 2},
 	};
 
 	ARRAY_FOR_EACH_PTR(cases, c) {
 		mac_before(NULL);
-		set_reply(c->reply, sizeof(assoc_rsp_full));
+		set_reply(c->reply, c->len);
 		parent.pending = c->pending;
 		parent.lost = c->lost;
 

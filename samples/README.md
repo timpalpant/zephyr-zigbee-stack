@@ -1,6 +1,6 @@
 # Samples
 
-Each sample is an end device for nrf52840dk/nrf52840, esp32c6_devkitc/esp32c6/hpcore or esp32h2_devkitm/esp32h2. A family sample builds one device type of the Device Type Library, selected with a Kconfig choice; a combination sample has several device types on the endpoints of one node. The devices join with network steering (BDB 8.2) and the default trust center link key.
+Each sample is an end device for nrf52840dk/nrf52840, esp32c6_devkitc/esp32c6/hpcore or esp32h2_devkitm/esp32h2. A family sample builds one device type of the Device Type Library, selected with a Kconfig choice; a combination sample has several device types on the endpoints of one node. The devices join with network steering (BDB 8.2) and the default trust center link key. `samples/light` also builds for xiao_esp32c6/esp32c6/hpcore, where sw0 is the BOOT button.
 
 ## Building
 
@@ -20,7 +20,7 @@ Without an option a family sample builds the first device type of its table. `sa
 | Hold of 3 s to 10 s | finding & binding as target or initiator (BDB 8.4, 8.5) |
 | Hold of 10 s or longer | `zzb_bdb_reset()`: the node leaves its network and restores its defaults |
 
-A node that is off a network at boot or has left its network starts network steering. led0 shows the state of the device and blinks while the device identifies itself; nrf52840dk has it, the ESP32 devkits do not. The console shows the BDB events and the values that change.
+A node that is off a network at boot or has left its network starts network steering. led0 shows the state of the device and blinks while the device identifies itself; nrf52840dk and xiao_esp32c6 have it, the ESP32 devkits do not. The console shows the BDB events and the values that change.
 
 Sensors produce synthetic values. The device types that run on a battery are sleepy end devices whose Power Configuration server reports 3.0 V and 100 %.
 

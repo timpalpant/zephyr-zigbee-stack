@@ -156,6 +156,8 @@ In raw mode no `net_if` exists, and the drivers pass a NULL interface to `net_re
 
 In Zephyr v4.5.0 the esp32 driver returns `-EBUSY` after a CCA failure and `-ENOMSG` after a missing ACK. Its CSMA-CA is one CCA without backoff, and the HAL refuses to transmit while a frame is received, so an attempt fails within about 11 us. `CONFIG_ZZB_RADIO_TX_BACKOFF`, default y with the esp32 driver, runs the backoffs in the port and calls `tx()` for each attempt. Without them, a frame sent while the coordinator broadcast failed its MAC retries and the next two frames within about 1 ms, and the node reported parent link failure and rejoined during OTA downloads (milestone 19). The port does not use `cca()` of the driver: the HAL passes the busy flag of the CCA to `esp_ieee802154_cca_done()`, whose parameter means a free channel, so `cca()` reports a free channel as busy.
 
+The esp32 driver of Zephyr v4.5.0 also drops received ACKs in raw mode: `handle_ack()` returns early without `CONFIG_NET_L2_PHY_IEEE802154`. Every frame with an ACK request then reports NO_ACK, and no node can join. Zephyr needs a patch that admits `CONFIG_IEEE802154_RAW_MODE`. `tests/build/radio` fails to build when the linked image has no `ieee802154_handle_ack()`, which means that no driver calls it.
+
 With the esp32 driver of v4.4.2, which returns 0 from `tx()` after a CCA failure and after a missing ACK, a unicast frame reports NO_ACK by the rule above, and a broadcast frame lost to a CCA failure reports SUCCESS.
 
 Frame pending on the parent side:

@@ -105,6 +105,22 @@ ZTEST(zzb_zcl_report, test_configure_checks)
 	zassert_not_null(entry(0x0001));
 }
 
+/* Only server clusters send reports; endpoint 3 has a client of the test cluster */
+ZTEST(zzb_zcl_report, test_configure_client_cluster)
+{
+	static const uint8_t req[] = {0x08, 0x55, 0x06, 0x00, 0x00, 0x00,
+				      0x10, 0x00, 0x00, 0x01, 0x00};
+	static const uint8_t rsp[] = {0x10, 0x55, 0x07, 0x8c, 0x00, 0x00, 0x00};
+
+	receive_ep(3, TEST_CLUSTER, req, sizeof(req));
+	check_frame(0, 3, TEST_CLUSTER, rsp, sizeof(rsp));
+	zassert_equal(entries(), 0);
+
+	/* The maximum interval passes */
+	k_sleep(K_SECONDS(2));
+	zassert_equal(zzb_apsde_data_req_fake.call_count, 1);
+}
+
 /* ZCL 2.5.7.1.6: a maximum interval of 0xffff, or 0 with a minimum of 0xffff, ends the reports */
 ZTEST(zzb_zcl_report, test_configure_removes)
 {

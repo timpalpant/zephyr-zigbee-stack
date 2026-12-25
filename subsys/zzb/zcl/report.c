@@ -86,8 +86,9 @@ static int parse_record(const uint8_t *p, size_t len, struct config_record *r)
 	return SENT_RECORD_LEN + change_len;
 }
 
-/* Whether attr can have a configuration; no cluster of the stack receives reports */
-static uint8_t reportable(const struct zzb_zcl_attr *attr, uint8_t direction)
+/* Whether attr of cl can have a configuration; no cluster of the stack receives reports */
+static uint8_t reportable(const struct zzb_zcl_cluster *cl, const struct zzb_zcl_attr *attr,
+			  uint8_t direction)
 {
 	if (direction == DIRECTION_RECEIVED) {
 		return ZZB_ZCL_UNREPORTABLE_ATTRIBUTE;
@@ -97,8 +98,8 @@ static uint8_t reportable(const struct zzb_zcl_attr *attr, uint8_t direction)
 		return ZZB_ZCL_UNSUPPORTED_ATTRIBUTE;
 	}
 
-	/* Only integer values are reported */
-	if (!(attr->flags & ZZB_ZCL_REPORT) || ZZB_ZCL_IS_STRING(attr->type)) {
+	/* Only integer values of server clusters are reported */
+	if (!cl->server || !(attr->flags & ZZB_ZCL_REPORT) || ZZB_ZCL_IS_STRING(attr->type)) {
 		return ZZB_ZCL_UNREPORTABLE_ATTRIBUTE;
 	}
 
@@ -109,7 +110,7 @@ static uint8_t reportable(const struct zzb_zcl_attr *attr, uint8_t direction)
 static uint8_t check_record(const struct zzb_zcl_cluster *cl, const struct config_record *r)
 {
 	const struct zzb_zcl_attr *attr = zzb_zcl_attr_find(cl, r->id);
-	uint8_t status = reportable(attr, r->direction);
+	uint8_t status = reportable(cl, attr, r->direction);
 
 	if (status != ZZB_ZCL_SUCCESS) {
 		return status;
@@ -311,7 +312,7 @@ static size_t read_record(struct zzb_node *node, const struct zzb_zcl_req *req, 
 	const struct zzb_zcl_report *entry = find(node, req->cmd.ep, req->cmd.cluster, id);
 	size_t len = 9;
 
-	p[0] = reportable(attr, direction);
+	p[0] = reportable(req->cluster, attr, direction);
 	p[1] = direction;
 	sys_put_le16(id, p + 2);
 	if (p[0] == ZZB_ZCL_SUCCESS && entry == NULL) {
@@ -487,7 +488,7 @@ static const struct zzb_zcl_attr *attr_of(struct zzb_node *node, const struct zz
 
 	*cl = ep != NULL ? zzb_zcl_find_cluster(ep, r->cluster, true) : NULL;
 	attr = *cl != NULL ? zzb_zcl_attr_find(*cl, r->attr) : NULL;
-	return reportable(attr, DIRECTION_SENT) == ZZB_ZCL_SUCCESS ? attr : NULL;
+	return reportable(*cl, attr, DIRECTION_SENT) == ZZB_ZCL_SUCCESS ? attr : NULL;
 }
 
 int zzb_zcl_report_load(struct zzb_node *node, int index, size_t len, settings_read_cb read_cb,

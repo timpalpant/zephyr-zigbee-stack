@@ -85,6 +85,7 @@ DECLARE_FAKE_VOID_FUNC(zzb_mlme_beacon_notify_ind, struct zzb_node *, struct net
 		       uint16_t);
 
 DECLARE_FAKE_VOID_FUNC(zzb_mlme_assoc_ind, struct zzb_node *, uint64_t, uint8_t);
+DECLARE_FAKE_VOID_FUNC(zzb_mlme_poll_ind, struct zzb_node *, uint16_t, bool);
 DECLARE_FAKE_VOID_FUNC(zzb_mlme_comm_status_ind, struct zzb_node *, uint64_t, enum zzb_mac_status);
 
 /* Suite hooks shared by the MAC suites: one node, its MAC initialized again before each test */

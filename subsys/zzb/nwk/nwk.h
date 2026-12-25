@@ -200,6 +200,8 @@ struct zzb_nwk {
 	uint8_t poll_holds;
 	/* NLME-START-ROUTER.request has started the node */
 	bool started;
+	/* The sender of the current frame, verified by a router that has no entry for it */
+	struct zzb_nwk_neighbor stranger;
 	/* Ends permit joining */
 	struct k_work_delayable permit_timer;
 };
@@ -322,7 +324,8 @@ int zzb_nwk_secure(struct zzb_node *node, struct net_buf *buf, size_t hdr_len);
  * Verifies and decrypts a frame in place (R22 4.3.1.2), then removes the auxiliary header and the
  * MIC. Returns -EINVAL for a malformed auxiliary header or one without the network key identifier
  * and extended nonce, -EALREADY for a stale frame counter, -ENOENT if the key or the sender is not
- * known, or -EBADMSG if the MIC does not match.
+ * known, or -EBADMSG if the MIC does not match. A router records a sender that is not known in
+ * nwk.stranger.
  */
 int zzb_nwk_unsecure(struct zzb_node *node, struct net_buf *buf, size_t hdr_len);
 

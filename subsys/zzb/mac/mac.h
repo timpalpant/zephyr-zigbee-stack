@@ -137,6 +137,9 @@ void zzb_mlme_assoc_ind(struct zzb_node *node, uint64_t ext_addr, uint8_t capabi
 /* Defined by NWK. SUCCESS, or TRANSACTION_EXPIRED, of the association response to ext_addr. */
 void zzb_mlme_comm_status_ind(struct zzb_node *node, uint64_t ext_addr, enum zzb_mac_status status);
 
+/* Defined by NWK. A data request of short_addr; waiting tells whether a frame waits for it. */
+void zzb_mlme_poll_ind(struct zzb_node *node, uint16_t short_addr, bool waiting);
+
 /* Defined by NWK */
 void zzb_mcps_data_conf(struct zzb_node *node, uint8_t handle, enum zzb_mac_status status);
 

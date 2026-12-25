@@ -108,6 +108,11 @@ int zzb_nwk_unsecure(struct zzb_node *node, struct net_buf *buf, size_t hdr_len)
 		nb = rejoin_candidate(node, buf);
 	}
 
+	if (nb == NULL && node->router) {
+		nb = &node->nwk.stranger;
+		*nb = (struct zzb_nwk_neighbor){.in_use = true, .ext_addr = aux.src_addr};
+	}
+
 	if (nb == NULL) {
 		return -ENOENT;
 	}

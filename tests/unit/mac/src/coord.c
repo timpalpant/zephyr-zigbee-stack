@@ -353,6 +353,23 @@ ZTEST(zzb_mac_coord, test_radio_without_a_frame_pending_table)
 	check_sent(1, empty_data, sizeof(empty_data));
 }
 
+/* NWK keeps the timeout of a child with it, and tells an unknown device to leave */
+ZTEST(zzb_mac_coord, test_data_request_is_indicated)
+{
+	receive(child_poll, sizeof(child_poll));
+	zassert_equal(zzb_mlme_poll_ind_fake.call_count, 1);
+	zassert_equal(zzb_mlme_poll_ind_fake.arg1_val, CHILD_SHORT);
+	zassert_false(zzb_mlme_poll_ind_fake.arg2_val);
+
+	zassert_ok(send_indirect(CHILD_SHORT, 1));
+	receive_pending(child_poll, sizeof(child_poll));
+	zassert_equal(zzb_mlme_poll_ind_fake.call_count, 2);
+	zassert_true(zzb_mlme_poll_ind_fake.arg2_val);
+
+	receive_pending(ext_poll, sizeof(ext_poll));
+	zassert_equal(zzb_mlme_poll_ind_fake.call_count, 2, "a device that associates");
+}
+
 /* A router that leaves its network */
 ZTEST(zzb_mac_coord, test_stop_ends_the_parent_side)
 {

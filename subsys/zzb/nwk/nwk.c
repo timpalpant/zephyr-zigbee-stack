@@ -39,9 +39,12 @@ void zzb_nwk_init(struct zzb_node *node)
 	}
 }
 
-static bool is_sleepy_child(struct zzb_node *node, uint16_t short_addr)
+/* The response to a rejoin goes to the previous address of the child */
+static bool is_sleepy_child(struct zzb_node *node, const struct zzb_nwk_hdr *hdr, uint16_t mac_dst)
 {
-	const struct zzb_nwk_neighbor *nb = zzb_nwk_neighbor_find_short(node, short_addr);
+	const struct zzb_nwk_neighbor *nb = (hdr->flags & ZZB_NWK_DST_IEEE)
+						    ? zzb_nwk_neighbor_find_ext(node, hdr->dst_ext)
+						    : zzb_nwk_neighbor_find_short(node, mac_dst);
 
 	return nb != NULL && zzb_nwk_is_child(nb) && !nb->rx_on_when_idle;
 }
@@ -82,7 +85,7 @@ int zzb_nwk_send(struct zzb_node *node, struct net_buf *buf, struct zzb_nwk_hdr 
 		.short_addr = mac_dst,
 	};
 	meta->flags = ack ? ZZB_FRAME_ACK_REQ : 0;
-	if (node->router && is_sleepy_child(node, mac_dst)) {
+	if (node->router && is_sleepy_child(node, hdr, mac_dst)) {
 		meta->flags |= ZZB_FRAME_INDIRECT;
 	}
 
@@ -205,17 +208,48 @@ static bool from_candidate(const struct zzb_node *node, const struct zzb_frame_m
 	       meta->src.short_addr == nb->short_addr;
 }
 
-/*
- * R22 3.6.2.2: APS takes the Transport Key from unsecured data frames, and a trust center rejoin
- * takes an unsecured rejoin response
- */
-static bool unsecured_allowed(const struct zzb_nwk *nwk, const struct zzb_nwk_hdr *hdr)
+static bool is_rejoin_req(const struct net_buf *buf, const struct zzb_nwk_hdr *hdr, int hdr_len)
 {
+	return hdr->type == ZZB_NWK_FRAME_CMD && buf->len > hdr_len &&
+	       buf->data[hdr_len] == ZZB_NWK_CMD_REJOIN_REQ;
+}
+
+/*
+ * R22 3.6.2.2: APS takes the Transport Key from unsecured data frames, a trust center rejoin takes
+ * an unsecured rejoin response, and a router an unsecured rejoin request
+ */
+static bool unsecured_allowed(const struct zzb_node *node, const struct net_buf *buf,
+			      const struct zzb_nwk_hdr *hdr, int hdr_len)
+{
+	const struct zzb_nwk *nwk = &node->nwk;
+
+	if (node->router && is_rejoin_req(buf, hdr, hdr_len)) {
+		return true;
+	}
+
 	if (hdr->type == ZZB_NWK_FRAME_DATA) {
 		return nwk->key_pending;
 	}
 
 	return nwk->op == ZZB_NWK_OP_REJOIN && !nwk->join_secure;
+}
+
+/* A device without an entry can only rejoin. An end device was a child once. */
+static bool drop_stranger(struct zzb_node *node, struct net_buf *buf,
+			  const struct zzb_nwk_hdr *hdr, int hdr_len)
+{
+	const struct zzb_mac_addr *src = &zzb_frame_meta(buf)->src;
+
+	if (!node->nwk.stranger.in_use || is_rejoin_req(buf, hdr, hdr_len)) {
+		return false;
+	}
+
+	if ((hdr->flags & ZZB_NWK_ED_INITIATOR) && src->mode == ZZB_MAC_ADDR_SHORT &&
+	    src->short_addr == hdr->src) {
+		zzb_nwk_send_rejoin(node, hdr->src);
+	}
+
+	return true;
 }
 
 /* Returns the header length of an unsecured frame for the node, or a negative error */
@@ -226,6 +260,7 @@ static int rx_frame(struct zzb_node *node, struct net_buf *buf, struct zzb_nwk_h
 	int hdr_len;
 	int err;
 
+	node->nwk.stranger.in_use = false;
 	hdr_len = zzb_nwk_hdr_parse(buf->data, buf->len, hdr);
 	if (hdr_len < 0) {
 		return hdr_len;
@@ -247,8 +282,12 @@ static int rx_frame(struct zzb_node *node, struct net_buf *buf, struct zzb_nwk_h
 		if (err) {
 			return err;
 		}
-	} else if (!unsecured_allowed(&node->nwk, hdr)) {
+	} else if (!unsecured_allowed(node, buf, hdr, hdr_len)) {
 		return -EACCES;
+	}
+
+	if (IS_ENABLED(CONFIG_ZZB_ROUTER_CAPABLE) && drop_stranger(node, buf, hdr, hdr_len)) {
+		return -ENOENT;
 	}
 
 	nb = meta->src.mode == ZZB_MAC_ADDR_SHORT
@@ -280,6 +319,12 @@ static void rx_cmd(struct zzb_node *node, struct net_buf *buf, const struct zzb_
 		break;
 	case ZZB_NWK_CMD_LEAVE:
 		zzb_nwk_leave_rx(node, hdr, &cmd, mac_src);
+		break;
+	case ZZB_NWK_CMD_REJOIN_REQ:
+		if (IS_ENABLED(CONFIG_ZZB_ROUTER_CAPABLE)) {
+			zzb_nwk_rejoin_req_rx(node, hdr, &cmd, mac_src);
+		}
+
 		break;
 	case ZZB_NWK_CMD_REJOIN_RSP:
 		zzb_nwk_rejoin_rsp_rx(node, hdr, &cmd, mac_src);

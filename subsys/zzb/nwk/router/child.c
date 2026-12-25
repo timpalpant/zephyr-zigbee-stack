@@ -7,6 +7,9 @@
 #include "nwk/nwk.h"
 #include "nwk/router/router.h"
 
+/* Network addresses from 0xfff8 are broadcast or reserved */
+#define FIRST_SPECIAL_ADDR 0xfff8
+
 /* Short address in an association response that refuses the device */
 #define NO_ADDR 0xffff
 
@@ -30,8 +33,8 @@ void zzb_nwk_child_remove(struct zzb_node *node, struct zzb_nwk_neighbor *child)
 	zzb_nwk_beacon_update(node);
 }
 
-/* An association request has no security, so it must not change the entry of the parent */
-static bool refused(struct zzb_node *node, uint64_t ext_addr)
+/* A join request can have no security, so it must not change the entry of the parent */
+bool zzb_nwk_child_refused(struct zzb_node *node, uint64_t ext_addr)
 {
 	const struct zzb_nwk_neighbor *parent = zzb_nwk_neighbor_parent(node);
 
@@ -39,12 +42,21 @@ static bool refused(struct zzb_node *node, uint64_t ext_addr)
 	       (parent != NULL && parent->ext_addr == ext_addr);
 }
 
-/* The entry of a device that joins, with its address if it is known; NULL without capacity */
-static struct zzb_nwk_neighbor *join_child(struct zzb_node *node, uint64_t ext_addr,
-					   uint8_t capability)
+static uint16_t child_addr(struct zzb_node *node, uint64_t ext_addr, uint16_t wanted)
+{
+	if (wanted == 0 || wanted >= FIRST_SPECIAL_ADDR ||
+	    zzb_nwk_addr_in_use(node, wanted, ext_addr)) {
+		return zzb_nwk_alloc_addr(node);
+	}
+
+	return wanted;
+}
+
+struct zzb_nwk_neighbor *zzb_nwk_child_add(struct zzb_node *node, uint64_t ext_addr,
+					   uint16_t wanted, uint8_t capability)
 {
 	struct zzb_nwk_neighbor *nb = zzb_nwk_neighbor_find_ext(node, ext_addr);
-	uint16_t short_addr = nb ? nb->short_addr : zzb_nwk_alloc_addr(node);
+	uint16_t short_addr = child_addr(node, ext_addr, wanted);
 
 	if ((nb == NULL || !zzb_nwk_is_child(nb)) && !zzb_nwk_child_capacity(node)) {
 		return NULL;
@@ -70,14 +82,15 @@ static struct zzb_nwk_neighbor *join_child(struct zzb_node *node, uint64_t ext_a
 /* R22 3.6.1.4.1, the procedure of the parent */
 void zzb_mlme_assoc_ind(struct zzb_node *node, uint64_t ext_addr, uint8_t capability)
 {
-	struct zzb_nwk_neighbor *nb;
+	struct zzb_nwk_neighbor *nb = zzb_nwk_neighbor_find_ext(node, ext_addr);
 
-	if (refused(node, ext_addr)) {
+	if (zzb_nwk_child_refused(node, ext_addr)) {
 		zzb_mlme_assoc_rsp(node, ext_addr, NO_ADDR, ZZB_MAC_STATUS_PAN_ACCESS_DENIED);
 		return;
 	}
 
-	nb = join_child(node, ext_addr, capability);
+	/* A known device keeps its address */
+	nb = zzb_nwk_child_add(node, ext_addr, nb ? nb->short_addr : 0, capability);
 	if (nb == NULL) {
 		zzb_mlme_assoc_rsp(node, ext_addr, NO_ADDR, ZZB_MAC_STATUS_PAN_AT_CAPACITY);
 		return;

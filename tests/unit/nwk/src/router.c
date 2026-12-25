@@ -18,8 +18,9 @@
 #define CAP_SLEEPY ZZB_NWK_CAP_ALLOC_ADDR
 #define CAP_MAINS  (ZZB_NWK_CAP_MAINS | ZZB_NWK_CAP_RX_ON_IDLE)
 
-#define NEW_EUI64 0x0102030405060708ULL
-#define HANDLE    7
+#define NEW_EUI64    0x0102030405060708ULL
+#define DEVICE_SHORT 0x3456
+#define HANDLE       7
 
 /* Node 0 is the router and the child of node 1 */
 static struct zzb_node *router;
@@ -263,11 +264,13 @@ ZTEST(zzb_nwk_router, test_addresses_in_use)
 	nb = associate(NEW_EUI64, CAP_SLEEPY);
 	zassert_ok(zzb_nlme_set_addr_map(router, NEW_EUI64 + 1, 0x4321));
 
-	zassert_true(zzb_nwk_addr_in_use(router, CHILD_SHORT), "its own");
-	zassert_true(zzb_nwk_addr_in_use(router, PARENT_SHORT));
-	zassert_true(zzb_nwk_addr_in_use(router, nb->short_addr));
-	zassert_true(zzb_nwk_addr_in_use(router, 0x4321));
-	zassert_false(zzb_nwk_addr_in_use(router, nb->short_addr ^ 0x5555));
+	zassert_true(zzb_nwk_addr_in_use(router, CHILD_SHORT, 0), "its own");
+	zassert_true(zzb_nwk_addr_in_use(router, PARENT_SHORT, 0));
+	zassert_true(zzb_nwk_addr_in_use(router, nb->short_addr, 0));
+	zassert_false(zzb_nwk_addr_in_use(router, nb->short_addr, NEW_EUI64));
+	zassert_true(zzb_nwk_addr_in_use(router, 0x4321, 0));
+	zassert_false(zzb_nwk_addr_in_use(router, 0x4321, NEW_EUI64 + 1));
+	zassert_false(zzb_nwk_addr_in_use(router, nb->short_addr ^ 0x5555, 0));
 }
 
 ZTEST(zzb_nwk_router, test_frames_to_a_sleepy_child_wait)
@@ -308,6 +311,225 @@ ZTEST(zzb_nwk_router, test_secured_frame_authenticates_a_child)
 
 	zassert_equal(zzb_nlde_data_ind_fake.call_count, 1);
 	zassert_equal(nb->relationship, ZZB_NWK_REL_CHILD);
+}
+
+/* Node 1 takes the part of a device that the router does not know */
+static void make_stranger(void)
+{
+	zzb_nwk_neighbor_remove(zzb_nwk_neighbor_parent(router));
+	zzb_nlme_set_short_addr(parent, DEVICE_SHORT);
+	start();
+}
+
+/* Node 1 sends the request; src and src_ext are the addresses in the NWK header */
+static void receive_rejoin_req_from(uint16_t src, uint64_t src_ext, uint8_t capability, bool secure)
+{
+	const struct zzb_nwk_hdr hdr = {
+		.type = ZZB_NWK_FRAME_CMD,
+		.flags = ZZB_NWK_SRC_IEEE | (secure ? ZZB_NWK_SECURITY : 0),
+		.dst = CHILD_SHORT,
+		.src = src,
+		.radius = 1,
+		.src_ext = src_ext,
+	};
+	const struct zzb_nwk_cmd cmd = {
+		.id = ZZB_NWK_CMD_REJOIN_REQ,
+		.capability = capability,
+	};
+
+	receive_cmd(router, parent, &hdr, &cmd);
+}
+
+static void receive_rejoin_req(uint8_t capability, bool secure)
+{
+	receive_rejoin_req_from(parent->nwk.nib.short_addr, parent->eui64, capability, secure);
+}
+
+static void check_rejoin_rsp(int i, uint16_t short_addr, enum zzb_mac_status status, bool secure)
+{
+	struct zzb_nwk_hdr hdr;
+	struct zzb_nwk_cmd cmd;
+
+	zassert_equal(zzb_mcps_data_req_fake.call_count, i + 1);
+	zassert_equal(sent[i].meta.dst.short_addr, DEVICE_SHORT);
+	parse_sent_cmd(i, parent, &hdr, &cmd);
+	zassert_equal(hdr.flags,
+		      ZZB_NWK_SRC_IEEE | ZZB_NWK_DST_IEEE | (secure ? ZZB_NWK_SECURITY : 0));
+	zassert_equal(hdr.dst, DEVICE_SHORT);
+	zassert_equal(hdr.dst_ext, parent->eui64);
+	zassert_equal(hdr.src_ext, router->eui64);
+	zassert_equal(hdr.radius, 1);
+	zassert_equal(cmd.id, ZZB_NWK_CMD_REJOIN_RSP);
+	zassert_equal(cmd.rejoin_rsp.short_addr, short_addr);
+	zassert_equal(cmd.rejoin_rsp.status, status);
+}
+
+static void check_join_ind(uint16_t short_addr, bool secure)
+{
+	zassert_equal(zzb_nlme_join_ind_fake.call_count, 1);
+	zassert_equal(zzb_nlme_join_ind_fake.arg1_val, short_addr);
+	zassert_equal(zzb_nlme_join_ind_fake.arg2_val, parent->eui64);
+	zassert_equal(zzb_nlme_join_ind_fake.arg4_val, ZZB_NWK_JOIN_REJOIN);
+	zassert_equal(zzb_nlme_join_ind_fake.arg5_val, secure);
+}
+
+/* A device that changes its parent keeps its address */
+ZTEST(zzb_nwk_router, test_secure_rejoin_of_a_new_child)
+{
+	struct zzb_nwk_neighbor *nb;
+
+	make_stranger();
+	receive_rejoin_req(CAP_SLEEPY, true);
+
+	check_rejoin_rsp(0, DEVICE_SHORT, ZZB_MAC_STATUS_SUCCESS, true);
+	zassert_equal(sent[0].meta.flags, ZZB_FRAME_ACK_REQ | ZZB_FRAME_INDIRECT);
+	check_join_ind(DEVICE_SHORT, true);
+	nb = zzb_nwk_neighbor_find_ext(router, parent->eui64);
+	zassert_not_null(nb);
+	zassert_equal(nb->relationship, ZZB_NWK_REL_CHILD);
+	zassert_equal(nb->short_addr, DEVICE_SHORT);
+	zassert_true(nb->in_fc[0] > 0, "the request can be replayed");
+	zassert_equal(zzb_mac_add_child_fake.arg1_val, DEVICE_SHORT);
+}
+
+/* The trust center decides about the device, and the key it had stays protected from replays */
+ZTEST(zzb_nwk_router, test_trust_center_rejoin)
+{
+	struct zzb_nwk_neighbor *nb;
+	uint32_t in_fc;
+
+	make_stranger();
+	receive_rejoin_req(CAP_MAINS, true);
+	in_fc = zzb_nwk_neighbor_find_ext(router, parent->eui64)->in_fc[0];
+	RESET_FAKE(zzb_nlme_join_ind);
+	receive_rejoin_req(CAP_MAINS, false);
+
+	check_rejoin_rsp(1, DEVICE_SHORT, ZZB_MAC_STATUS_SUCCESS, false);
+	zassert_equal(sent[1].meta.flags, ZZB_FRAME_ACK_REQ);
+	check_join_ind(DEVICE_SHORT, false);
+	nb = zzb_nwk_neighbor_find_ext(router, parent->eui64);
+	zassert_equal(nb->relationship, ZZB_NWK_REL_UNAUTH_CHILD);
+	zassert_equal(nb->in_fc[0], in_fc);
+}
+
+/* The other device with the address is not sleepy */
+ZTEST(zzb_nwk_router, test_rejoin_with_an_address_in_use)
+{
+	struct zzb_nwk_neighbor *nb;
+
+	make_stranger();
+	nb = zzb_nwk_neighbor_add(router, NEW_EUI64, DEVICE_SHORT, ZZB_NWK_REL_CHILD);
+	zassert_not_null(nb);
+	nb->rx_on_when_idle = true;
+	receive_rejoin_req(CAP_SLEEPY, true);
+
+	nb = zzb_nwk_neighbor_find_ext(router, parent->eui64);
+	zassert_not_null(nb);
+	zassert_not_equal(nb->short_addr, DEVICE_SHORT);
+	check_rejoin_rsp(0, nb->short_addr, ZZB_MAC_STATUS_SUCCESS, true);
+	zassert_equal(sent[0].meta.flags, ZZB_FRAME_ACK_REQ | ZZB_FRAME_INDIRECT);
+}
+
+ZTEST(zzb_nwk_router, test_rejoin_without_capacity)
+{
+	make_stranger();
+	for (int i = 0; i < CONFIG_ZZB_CHILD_COUNT; i++) {
+		associate(NEW_EUI64 + i, CAP_MAINS);
+	}
+
+	RESET_FAKE(zzb_nlme_join_ind);
+	receive_rejoin_req(CAP_MAINS, true);
+	check_rejoin_rsp(0, 0xffff, ZZB_MAC_STATUS_PAN_AT_CAPACITY, true);
+	zassert_equal(zzb_nlme_join_ind_fake.call_count, 0);
+}
+
+/* An unsecured request must not replace the parent */
+ZTEST(zzb_nwk_router, test_rejoin_of_the_parent_is_refused)
+{
+	zzb_nwk_neighbor_parent(router)->short_addr = DEVICE_SHORT;
+	zzb_nlme_set_short_addr(parent, DEVICE_SHORT);
+	start();
+	receive_rejoin_req(CAP_ROUTER, false);
+
+	check_rejoin_rsp(0, 0xffff, ZZB_MAC_STATUS_PAN_ACCESS_DENIED, false);
+	zassert_not_null(zzb_nwk_neighbor_parent(router));
+	zassert_equal(zzb_nlme_join_ind_fake.call_count, 0);
+}
+
+ZTEST(zzb_nwk_router, test_rejoin_request_with_false_addresses_is_dropped)
+{
+	make_stranger();
+	receive_rejoin_req_from(DEVICE_SHORT + 1, parent->eui64, CAP_MAINS, true);
+	receive_rejoin_req_from(DEVICE_SHORT, NEW_EUI64, CAP_MAINS, true);
+	zassert_equal(zzb_mcps_data_req_fake.call_count, 0);
+
+	/* The sender of the secured frame before does not count for an unsecured request */
+	receive_rejoin_req_from(DEVICE_SHORT, NEW_EUI64, CAP_MAINS, false);
+	zassert_equal(zzb_mcps_data_req_fake.call_count, 1);
+	zassert_not_null(zzb_nwk_neighbor_find_ext(router, NEW_EUI64));
+}
+
+ZTEST(zzb_nwk_router, test_rejoin_needs_a_started_router)
+{
+	zzb_nwk_neighbor_remove(zzb_nwk_neighbor_parent(router));
+	receive_rejoin_req(CAP_MAINS, true);
+	receive_rejoin_req(CAP_MAINS, false);
+	zassert_equal(zzb_mcps_data_req_fake.call_count, 0);
+}
+
+static void check_told_to_rejoin(int i)
+{
+	struct zzb_nwk_hdr hdr;
+	struct zzb_nwk_cmd cmd;
+
+	zassert_equal(zzb_mcps_data_req_fake.call_count, i + 1);
+	zassert_equal(sent[i].meta.dst.short_addr, DEVICE_SHORT);
+	zassert_equal(sent[i].meta.flags, ZZB_FRAME_ACK_REQ);
+	parse_sent_cmd(i, parent, &hdr, &cmd);
+	zassert_equal(hdr.dst, DEVICE_SHORT);
+	zassert_equal(hdr.radius, 1);
+	zassert_true(hdr.flags & ZZB_NWK_SECURITY);
+	zassert_equal(cmd.id, ZZB_NWK_CMD_LEAVE);
+	zassert_equal(cmd.leave_options, ZZB_NWK_LEAVE_REQUEST | ZZB_NWK_LEAVE_REJOIN);
+}
+
+/* A child that the router has forgotten, by its data requests and by its frames */
+ZTEST(zzb_nwk_router, test_unknown_child_is_told_to_rejoin)
+{
+	struct zzb_nwk_hdr hdr = {
+		.type = ZZB_NWK_FRAME_DATA,
+		.flags = ZZB_NWK_SECURITY | ZZB_NWK_ED_INITIATOR,
+		.dst = CHILD_SHORT,
+		.src = DEVICE_SHORT,
+		.radius = 1,
+	};
+	const uint8_t payload[] = {0x42};
+
+	make_stranger();
+	zzb_mlme_poll_ind(router, DEVICE_SHORT, true);
+	zassert_equal(zzb_mcps_data_req_fake.call_count, 0, "a frame waits for it");
+	zzb_mlme_poll_ind(router, DEVICE_SHORT, false);
+	check_told_to_rejoin(0);
+
+	receive_frame(router, parent, &hdr, payload, sizeof(payload));
+	check_told_to_rejoin(1);
+
+	/* The child of another router */
+	hdr.src = DEVICE_SHORT + 1;
+	receive_frame(router, parent, &hdr, payload, sizeof(payload));
+	/* A router that is not a neighbor yet */
+	hdr.src = DEVICE_SHORT;
+	hdr.flags = ZZB_NWK_SECURITY;
+	receive_frame(router, parent, &hdr, payload, sizeof(payload));
+	zassert_equal(zzb_mcps_data_req_fake.call_count, 2);
+	zassert_equal(zzb_nlde_data_ind_fake.call_count, 0);
+}
+
+ZTEST(zzb_nwk_router, test_poll_of_a_child_needs_no_answer)
+{
+	start();
+	zzb_mlme_poll_ind(router, associate(NEW_EUI64, CAP_SLEEPY)->short_addr, false);
+	zassert_equal(zzb_mcps_data_req_fake.call_count, 0);
 }
 
 ZTEST(zzb_nwk_router, test_child_leaves)

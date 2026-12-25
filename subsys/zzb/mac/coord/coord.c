@@ -70,6 +70,11 @@ void zzb_mac_coord_rx(struct zzb_node *node, struct net_buf *buf)
 
 		break;
 	case ZZB_MAC_CMD_DATA_REQ:
+		if (meta.src.mode == ZZB_MAC_ADDR_SHORT) {
+			zzb_mlme_poll_ind(node, meta.src.short_addr,
+					  zzb_mac_indirect_find(node, &meta.src) != NULL);
+		}
+
 		zzb_mac_indirect_send(node, &meta.src, meta.flags & ZZB_FRAME_ACK_FPB);
 		break;
 	default:

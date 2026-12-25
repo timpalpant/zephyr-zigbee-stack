@@ -36,6 +36,7 @@ DEFINE_FAKE_VOID_FUNC(zzb_mlme_beacon_notify_ind, struct zzb_node *, struct net_
 		      uint16_t);
 
 DEFINE_FAKE_VOID_FUNC(zzb_mlme_assoc_ind, struct zzb_node *, uint64_t, uint8_t);
+DEFINE_FAKE_VOID_FUNC(zzb_mlme_poll_ind, struct zzb_node *, uint16_t, bool);
 DEFINE_FAKE_VOID_FUNC(zzb_mlme_comm_status_ind, struct zzb_node *, uint64_t, enum zzb_mac_status);
 
 static DEVICE_API(ieee802154_radio, radio_api) = {
@@ -256,6 +257,7 @@ static void reset_fakes(void)
 	RESET_FAKE(zzb_mlme_assoc_conf);
 	RESET_FAKE(zzb_mlme_beacon_notify_ind);
 	RESET_FAKE(zzb_mlme_assoc_ind);
+	RESET_FAKE(zzb_mlme_poll_ind);
 	RESET_FAKE(zzb_mlme_comm_status_ind);
 	FFF_RESET_HISTORY();
 	radio_get_caps_fake.return_val = IEEE802154_HW_TX_RX_ACK | IEEE802154_HW_CSMA;

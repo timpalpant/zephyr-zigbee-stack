@@ -30,6 +30,7 @@ Zephyr has no Zigbee stack of its own. The existing stacks come with vendor SDKs
 - The Zephyr revision in `west.yml` with the Zephyr SDK: Zephyr main plus the commits of https://github.com/timpalpant/zephyr. Other Zephyr versions are not tested.
 - A settings backend (NVS or ZMS) on a flash partition. The stack keeps the network state, keys, frame counters and attributes there.
 - ESP32 targets: the Espressif binary blobs.
+- Sleepy ESP32-C6 devices: `CONFIG_PM=y` and `CONFIG_IEEE802154_ESP32_SLEEP_ENABLE=y` power down the radio and let the SoC enter light sleep between polls. Built only, not measured on hardware yet.
 
 ### Standalone workspace
 

@@ -32,3 +32,12 @@ tests:
   sample.zzb.sensor.flow_sensor:
     extra_configs:
       - CONFIG_SAMPLE_FLOW_SENSOR=y
+  sample.zzb.sensor.temperature_sensor.light_sleep:
+    platform_allow:
+      - esp32c6_devkitc/esp32c6/hpcore
+    integration_platforms:
+      - esp32c6_devkitc/esp32c6/hpcore
+    extra_configs:
+      - CONFIG_SAMPLE_TEMPERATURE_SENSOR=y
+      - CONFIG_PM=y
+      - CONFIG_IEEE802154_ESP32_SLEEP_ENABLE=y

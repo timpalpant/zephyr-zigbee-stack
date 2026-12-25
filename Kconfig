@@ -20,6 +20,7 @@ config ZZB_NODE_COUNT
 
 config ZZB_BUF_COUNT
 	int "Frame buffers shared by all nodes"
+	default 48 if ZZB_ROUTER_CAPABLE
 	default 16
 
 config ZZB_WORKQ_STACK_SIZE
@@ -46,6 +47,33 @@ config ZZB_MAC
 	depends on IEEE802154_RAW_MODE || NET_L2_CUSTOM_IEEE802154
 	help
 	  IEEE 802.15.4 MAC sublayer. Tests that fake the MAC turn it off.
+
+config ZZB_ROUTER_CAPABLE
+	bool "Parent side of the MAC"
+	depends on ZZB_MAC && !ZZB_NWK
+	help
+	  Beacons, association responses, the indirect queue and the frame
+	  pending table of the radio. NWK has no parent side yet, so only the
+	  MAC tests can enable it.
+
+config ZZB_CHILD_COUNT
+	int "Children of a router"
+	depends on ZZB_ROUTER_CAPABLE
+	range 1 255
+	default 16
+	help
+	  A child beyond the frame pending table of the radio, 20 entries on
+	  esp32, still gets its frames, but stays awake longer after a poll
+	  without one.
+
+config ZZB_MAC_INDIRECT_COUNT
+	int "Frames that wait for data requests of sleepy children"
+	depends on ZZB_ROUTER_CAPABLE
+	range 1 255
+	default 16
+	help
+	  Limit of the indirect queue of a node. The frames are part of
+	  CONFIG_ZZB_BUF_COUNT, and the rest stays free for reception.
 
 config ZZB_RADIO_TX_BACKOFF
 	bool "Backoffs of CSMA-CA around the driver"

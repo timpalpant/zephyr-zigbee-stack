@@ -119,7 +119,7 @@ Every table is accessed through find/add/remove functions. The coordinator can r
 
 ## 7. Buffers
 
-- One frame is one linear `net_buf` from a stack pool; the PSDU is at most 127 bytes. The buffer user data is `struct zzb_frame_meta`: source and destination MAC addresses (addressing mode, PAN ID, short and extended address), MSDU handle, LQI, RSSI and flags (ACK request, indirect transmission, frame pending). Headroom covers the MAC, NWK, auxiliary security and APS headers; the MIC is appended at the tail.
+- One frame is one linear `net_buf` from a stack pool; the PSDU is at most 127 bytes. The buffer user data is `struct zzb_frame_meta`: source and destination MAC addresses (addressing mode, PAN ID, short and extended address), MSDU handle, LQI, RSSI and flags (ACK request, indirect transmission, frame pending, frame pending of the ACK that the radio sent, no confirm), and the expiry time of a frame in the indirect queue. `CONFIG_ZZB_BUF_COUNT` defaults to 16, and to 48 with `CONFIG_ZZB_ROUTER_CAPABLE`. Headroom covers the MAC, NWK, auxiliary security and APS headers; the MIC is appended at the tail.
 - RX: the radio port copies the PSDU out of the driver `net_pkt` and releases the `net_pkt` immediately, returning it to the driver RX pool.
 - TX: each radio port embeds a zeroed `struct net_pkt` that is not taken from the `net_pkt` slab, and passes it to every `tx()` with the stack buffer as the fragment. The drivers read the frame from the fragment and only control block flags from the packet.
 - Ownership: a request returning a negative error leaves the buffer with the caller. A request returning 0 takes the buffer and produces exactly one confirm. An indication passes the buffer to the upper layer.
@@ -164,7 +164,7 @@ With the esp32 driver of v4.4.2, which returns 0 from `tx()` after a CCA failure
 Frame pending on the parent side:
 
 - nrf5: `IEEE802154_CONFIG_AUTO_ACK_FPB` with `IEEE802154_FPB_ADDR_MATCH_ZIGBEE` and the `IEEE802154_CONFIG_ACK_FPB` table. In Zigbee mode the table lists short addresses without pending data; data requests from extended addresses always get the bit set.
-- esp32: the driver returns `-ENOTSUP` for both settings and sets frame pending on every ACK to a data request. When a data request arrives with `ack_fpb` set and nothing is queued for the child, the MAC sends a zero-length data frame without ACK request, so the child can sleep (802.15.4-2011 5.1.6.3). The same rule covers table races on nrf5. The upstream fix maps both settings to `esp_ieee802154_set_pending_mode(ESP_IEEE802154_AUTO_PENDING_ZIGBEE)` and `esp_ieee802154_add_pending_addr()`, adds the custom-L2 branch to the driver, and returns `-EBUSY` and `-ENOMSG` from `tx()`; it is part of milestone 20. Software emulation of auto-ACK is not possible within the ACK turnaround time.
+- esp32: the driver of Zephyr v4.5.0 returns `-ENOTSUP` for both settings and sets frame pending on every ACK to a data request; the patched driver maps them to the pending table of the HAL, `CONFIG_IEEE802154_ESP32_PENDING_TABLE_SIZE` entries, with the same Zigbee matching as nrf5. When a data request arrives with `ack_fpb` set and nothing is queued for the child, the MAC sends a zero-length data frame without ACK request, so the child can sleep (802.15.4-2011 5.1.6.3). The same rule covers table races on nrf5. Software emulation of auto-ACK is not possible within the ACK turnaround time.
 
 Receiver of a sleepy node (section 9): the driver must report `IEEE802154_RX_ON_WHEN_IDLE`, otherwise `zzb_node_init()` returns `-ENOTSUP`. The MAC uses `configure(IEEE802154_CONFIG_RX_ON_WHEN_IDLE)` and `stop()`. In v4.4.2 both nrf5 and esp32 report it, and both transmit from sleep.
 
@@ -194,6 +194,18 @@ The nrf5 driver sets its EUI-64 only in its iface init, which raw mode does not 
 - Beacons: the codec reads the Superframe Specification field, skips the GTS and pending address fields and returns the offset of the beacon payload. The Zigbee beacon payload (R22 3.6.7) is part of the NWK frame codec (milestone 7).
 - The FCS is not written or checked. The nrf5 and esp32 drivers add it on transmit. On receive, the radio port drops the two trailing bytes when `CONFIG_IEEE802154_L2_PKT_INCL_FCS` is set (section 8).
 
+### Parent side
+
+`CONFIG_ZZB_ROUTER_CAPABLE` builds `mac/coord/`. NWK has no parent side yet, so the option requires `CONFIG_ZZB_NWK` off, and only `tests/unit/mac` enables it (scenario `zzb.unit.mac.router`).
+
+- `zzb_mlme_start_req()` starts the parent side: a node with a short address that is not sleepy then answers beacon requests, association requests and data requests. Commands before the start and during a scan are dropped. There are no periodic beacons (beacon order 15).
+- A beacon holds macBeaconPayload, set by NWK with `zzb_mlme_set_beacon_payload()`, and the association permit bit from macAssociationPermit. One beacon at a time is in the TX FIFO; it answers every request that arrives before it is sent.
+- An association request with an extended source address produces MLME-ASSOCIATE.indication while macAssociationPermit is set. NWK answers with `zzb_mlme_assoc_rsp()`. The response waits in the indirect queue, and MLME-COMM-STATUS.indication reports SUCCESS or TRANSACTION_EXPIRED. A second response to the same device replaces the first, since a device whose ACK was lost repeats its request.
+- MCPS-DATA.request with `ZZB_FRAME_INDIRECT` puts the frame in the indirect queue, a list of at most `CONFIG_ZZB_MAC_INDIRECT_COUNT` frames; a full queue returns `-ENOBUFS`, so sleepy children cannot take all buffers from reception. NWK sets the flag for frames to sleepy children.
+- A data request sends the oldest frame whose destination equals its source address, with frame pending set while another one waits. An indirect frame has no MAC retries: without an ACK it returns to the head of the queue, and the next data request sends it again with the same sequence number (802.15.4 5.1.6.4.3). A frame expires macTransactionPersistenceTime after its request, whatever its attempts, with TRANSACTION_EXPIRED in the confirm.
+- `zzb_mac_add_child()` and `zzb_mac_remove_child()` tell the MAC the sleepy children, at most `CONFIG_ZZB_CHILD_COUNT`. `coord/fpb.c` lists in the radio each child that has no frame in the queue or in flight, so its data request gets an ACK without frame pending and it sleeps at once. The data requests of other devices get frame pending, and NWK can answer them with a leave.
+- A data request that got frame pending while nothing waits is answered with a zero-length data frame (section 8). This covers a radio without the table, a child that does not fit in it, and a table updated after the ACK.
+
 ### Device side
 
 - `CONFIG_ZZB_MAC` builds `mac.c`, `tx.c`, `scan.c`, `assoc.c` and `poll.c`; `frame.c` is always built.
@@ -212,6 +224,7 @@ The nrf5 driver sets its EUI-64 only in its iface init, which raw mode does not 
 |---|---|---|
 | Scan dwell | aBaseSuperframeDuration (960 symbols) * (2^n + 1) | 138.24 ms for n = 3, the value R22 D.7 recommends |
 | macResponseWaitTime | 32 * aBaseSuperframeDuration | 491.52 ms |
+| macTransactionPersistenceTime | 0x01f4 * aBaseSuperframeDuration | 7.68 s |
 | macMaxFrameTotalWaitTime | 802.15.4 Table 52 formula with macMinBE 5, macMaxBE 8 and macMaxCSMABackoffs 4 (R22 D.6), since the frame comes from the CSMA-CA of the parent | 9846 symbols, 157.54 ms |
 
 The 2011 text of the macMaxFrameTotalWaitTime formula has 2^macMinBE in its second term. The value above uses 2^macMaxBE, because the backoffs after the first m use BE = macMaxBE.

@@ -3,26 +3,17 @@
 #ifndef ZZB_SUBSYS_MAC_MAC_H_
 #define ZZB_SUBSYS_MAC_MAC_H_
 
+#include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <zephyr/device.h>
 #include <zephyr/kernel.h>
 #include <zephyr/net_buf.h>
 
+#include "mac/coord/coord.h"
 #include "mac/frame.h"
 
 struct zzb_node;
-
-/* Numeric values from 802.15.4-2006 */
-enum zzb_mac_status {
-	ZZB_MAC_STATUS_SUCCESS = 0x00,
-	/* Association status values of the association response command */
-	ZZB_MAC_STATUS_PAN_AT_CAPACITY = 0x01,
-	ZZB_MAC_STATUS_PAN_ACCESS_DENIED = 0x02,
-	ZZB_MAC_STATUS_CHANNEL_ACCESS_FAILURE = 0xe1,
-	ZZB_MAC_STATUS_NO_ACK = 0xe9,
-	ZZB_MAC_STATUS_NO_BEACON = 0xea,
-	ZZB_MAC_STATUS_NO_DATA = 0xeb,
-};
 
 enum zzb_mac_op {
 	ZZB_MAC_OP_NONE,
@@ -63,6 +54,7 @@ struct zzb_mac {
 	struct zzb_mac_addr coord;
 	/* The node holds a lock of all PM states, since its receiver may be on */
 	bool pm_locked;
+	struct zzb_mac_parent parent;
 };
 
 /*
@@ -75,7 +67,9 @@ int zzb_mac_init(struct zzb_node *node, const struct device *radio);
 /*
  * MCPS-DATA.request. buf holds the MSDU after ZZB_MAC_HDR_MAX_LEN bytes of headroom, and its
  * metadata the destination, ZZB_FRAME_ACK_REQ and the handle. Returns -EMSGSIZE if the headroom
- * is shorter than the MAC header or the frame is longer than 125 bytes.
+ * is shorter than the MAC header or the frame is longer than 125 bytes. A frame with
+ * ZZB_FRAME_INDIRECT waits for a data request of its destination, up to
+ * macTransactionPersistenceTime; -ENOBUFS if the indirect queue is full.
  */
 int zzb_mcps_data_req(struct zzb_node *node, struct net_buf *buf);
 
@@ -104,6 +98,38 @@ int zzb_mlme_set_channel(struct zzb_node *node, uint8_t channel);
 
 /* MLME-GET of macCoordExtendedAddress, set by a successful association */
 uint64_t zzb_mlme_get_coord_ext_addr(const struct zzb_node *node);
+
+/*
+ * MLME-START.request for a network without periodic beacons: from now on the node answers beacon
+ * requests, association requests and data requests. Returns -EINVAL without a short address, or
+ * -ENOTSUP on a sleepy node.
+ */
+int zzb_mlme_start_req(struct zzb_node *node);
+
+/* MLME-SET of macAssociationPermit and macBeaconPayload, at most ZZB_MAC_BEACON_PAYLOAD_MAX bytes */
+void zzb_mlme_set_assoc_permit(struct zzb_node *node, bool permit);
+void zzb_mlme_set_beacon_payload(struct zzb_node *node, const uint8_t *payload, size_t len);
+
+/*
+ * MLME-ASSOCIATE.response. The response waits for a data request of the device, and
+ * MLME-COMM-STATUS.indication reports its end. It replaces a waiting response to the same device.
+ * Returns -ENOBUFS if the indirect queue is full or no buffer is free.
+ */
+int zzb_mlme_assoc_rsp(struct zzb_node *node, uint64_t ext_addr, uint16_t short_addr,
+		       enum zzb_mac_status status);
+
+/*
+ * A sleepy child. The ACK to its data requests has frame pending only while a frame waits for it;
+ * the data requests of other devices always get it. Returns -ENOMEM if the table is full.
+ */
+int zzb_mac_add_child(struct zzb_node *node, uint16_t short_addr);
+void zzb_mac_remove_child(struct zzb_node *node, uint16_t short_addr);
+
+/* Defined by NWK, for a node that is started and permits association */
+void zzb_mlme_assoc_ind(struct zzb_node *node, uint64_t ext_addr, uint8_t capability);
+
+/* Defined by NWK. SUCCESS, or TRANSACTION_EXPIRED, of the association response to ext_addr. */
+void zzb_mlme_comm_status_ind(struct zzb_node *node, uint64_t ext_addr, enum zzb_mac_status status);
 
 /* Defined by NWK */
 void zzb_mcps_data_conf(struct zzb_node *node, uint8_t handle, enum zzb_mac_status status);
@@ -155,6 +181,11 @@ void zzb_mac_end_op(struct zzb_node *node);
 void zzb_mac_send_cmd(struct zzb_node *node, struct zzb_mac_hdr *hdr,
 		      const struct zzb_mac_cmd *cmd);
 void zzb_mac_cmd_done(struct zzb_node *node, enum zzb_mac_status status, bool frame_pending);
+
+/* Appends a complete frame to the TX FIFO */
+void zzb_mac_enqueue(struct zzb_node *node, struct net_buf *buf);
+
+bool zzb_mac_same_addr(const struct zzb_mac_addr *a, const struct zzb_mac_addr *b);
 
 void zzb_mac_set_radio_pan_id(struct zzb_node *node, uint16_t pan_id);
 void zzb_mac_set_radio_short_addr(struct zzb_node *node, uint16_t short_addr);

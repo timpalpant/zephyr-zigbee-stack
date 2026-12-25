@@ -178,6 +178,7 @@ int zzb_radio_recv(struct zzb_radio_port *port, struct net_pkt *pkt)
 	net_buf_add(buf, net_buf_linearize(buf->data, net_buf_tailroom(buf), pkt->buffer, 0, len));
 	meta = zzb_frame_meta(buf);
 	meta->lqi = net_pkt_ieee802154_lqi(pkt);
+	meta->flags = net_pkt_ieee802154_ack_fpb(pkt) ? ZZB_FRAME_ACK_FPB : 0;
 	meta->rssi = CLAMP(net_pkt_ieee802154_rssi_dbm(pkt), INT8_MIN, INT8_MAX);
 	net_pkt_unref(pkt);
 

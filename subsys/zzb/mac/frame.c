@@ -103,6 +103,11 @@ size_t zzb_mac_hdr_write(const struct zzb_mac_hdr *hdr, uint8_t *p)
 	return hdr_len(hdr, comp);
 }
 
+void zzb_mac_hdr_set_pending(uint8_t *p, bool pending)
+{
+	WRITE_BIT(p[0], LOG2(FCF_PENDING), pending);
+}
+
 int zzb_mac_hdr_parse(const uint8_t *p, size_t len, struct zzb_mac_hdr *hdr)
 {
 	uint16_t fcf;

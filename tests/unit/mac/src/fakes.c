@@ -35,6 +35,9 @@ DEFINE_FAKE_VOID_FUNC(zzb_mlme_assoc_conf, struct zzb_node *, uint16_t, enum zzb
 DEFINE_FAKE_VOID_FUNC(zzb_mlme_beacon_notify_ind, struct zzb_node *, struct net_buf *, uint8_t,
 		      uint16_t);
 
+DEFINE_FAKE_VOID_FUNC(zzb_mlme_assoc_ind, struct zzb_node *, uint64_t, uint8_t);
+DEFINE_FAKE_VOID_FUNC(zzb_mlme_comm_status_ind, struct zzb_node *, uint64_t, enum zzb_mac_status);
+
 static DEVICE_API(ieee802154_radio, radio_api) = {
 	.get_capabilities = radio_get_caps,
 	.start = radio_start,
@@ -56,6 +59,8 @@ struct parent parent;
 struct zzb_node *node;
 struct rx_copy data_ind;
 struct rx_copy beacon;
+
+static int rx_on_when_idle_calls;
 
 static void copy_rx(struct rx_copy *copy, struct net_buf *buf)
 {
@@ -88,15 +93,71 @@ static int stop_fake(const struct device *dev)
 	return 0;
 }
 
+static int idle_index(uint16_t short_addr)
+{
+	for (int i = 0; i < radio.idle_count; i++) {
+		if (radio.idle[i] == short_addr) {
+			return i;
+		}
+	}
+
+	return -1;
+}
+
+bool fpb_idle(uint16_t short_addr)
+{
+	return idle_index(short_addr) >= 0;
+}
+
+static int ack_fpb_fake(const struct ieee802154_config *config)
+{
+	uint16_t short_addr;
+	int i;
+
+	zassert_false(config->ack_fpb.extended);
+	if (config->ack_fpb.addr == NULL) {
+		zassert_false(config->ack_fpb.enabled);
+		radio.idle_count = 0;
+		return 0;
+	}
+
+	short_addr = sys_get_le16(config->ack_fpb.addr);
+	i = idle_index(short_addr);
+	if (config->ack_fpb.enabled && i < 0) {
+		zassert_true(radio.idle_count < ARRAY_SIZE(radio.idle));
+		radio.idle[radio.idle_count++] = short_addr;
+	} else if (!config->ack_fpb.enabled) {
+		if (i < 0) {
+			return -ENOENT;
+		}
+
+		radio.idle[i] = radio.idle[--radio.idle_count];
+	}
+
+	return 0;
+}
+
 static int configure_fake(const struct device *dev, enum ieee802154_config_type type,
 			  const struct ieee802154_config *config)
 {
-	if (type != IEEE802154_CONFIG_RX_ON_WHEN_IDLE) {
+	switch (type) {
+	case IEEE802154_CONFIG_RX_ON_WHEN_IDLE:
+		rx_on_when_idle_calls++;
+		radio.rx_on_when_idle = config->rx_on_when_idle;
+		return 0;
+	case IEEE802154_CONFIG_AUTO_ACK_FPB:
+		if (radio.no_fpb) {
+			return -ENOTSUP;
+		}
+
+		radio.fpb_zigbee = config->auto_ack_fpb.enabled &&
+				   config->auto_ack_fpb.mode == IEEE802154_FPB_ADDR_MATCH_ZIGBEE;
+		return 0;
+	case IEEE802154_CONFIG_ACK_FPB:
+		return radio.no_fpb ? -ENOTSUP : ack_fpb_fake(config);
+	default:
 		return -ENOTSUP;
 	}
-
-	radio.rx_on_when_idle = config->rx_on_when_idle;
-	return 0;
 }
 
 static int set_channel_fake(const struct device *dev, uint16_t channel)
@@ -194,6 +255,8 @@ static void reset_fakes(void)
 	RESET_FAKE(zzb_mlme_poll_conf);
 	RESET_FAKE(zzb_mlme_assoc_conf);
 	RESET_FAKE(zzb_mlme_beacon_notify_ind);
+	RESET_FAKE(zzb_mlme_assoc_ind);
+	RESET_FAKE(zzb_mlme_comm_status_ind);
 	FFF_RESET_HISTORY();
 	radio_get_caps_fake.return_val = IEEE802154_HW_TX_RX_ACK | IEEE802154_HW_CSMA;
 	radio_start_fake.custom_fake = start_fake;
@@ -206,6 +269,7 @@ static void reset_fakes(void)
 	zzb_mlme_beacon_notify_ind_fake.custom_fake = beacon_notify_ind_fake;
 	/* nrf5 and esp32 start with RxOnWhenIdle TRUE */
 	radio = (struct radio_state){.rx_on_when_idle = true};
+	rx_on_when_idle_calls = 0;
 	sent_count = 0;
 	parent = (struct parent){0};
 }
@@ -248,7 +312,7 @@ void mac_after(void *fixture)
 	zassert_false(k_work_delayable_is_pending(&node->mac.timer));
 	zassert_true(k_fifo_is_empty(&node->mac.tx_fifo));
 	if (!node->sleepy) {
-		zassert_equal(radio_configure_fake.call_count, 0);
+		zassert_equal(rx_on_when_idle_calls, 0);
 		zassert_equal(radio_stop_fake.call_count, 0);
 	}
 
@@ -275,13 +339,24 @@ void run_stack(void)
 	k_yield();
 }
 
-void inject(const uint8_t *frame, size_t len)
+static void inject_pkt(const uint8_t *frame, size_t len, bool ack_fpb)
 {
 	struct net_pkt *pkt = net_pkt_rx_alloc_with_buffer(NULL, len, NET_AF_UNSPEC, 0, K_NO_WAIT);
 
 	zassert_not_null(pkt);
 	zassert_ok(net_pkt_write(pkt, frame, len));
+	net_pkt_set_ieee802154_ack_fpb(pkt, ack_fpb);
 	zassert_ok(net_recv_data(NULL, pkt));
+}
+
+void inject(const uint8_t *frame, size_t len)
+{
+	inject_pkt(frame, len, false);
+}
+
+void inject_ack_fpb(const uint8_t *frame, size_t len)
+{
+	inject_pkt(frame, len, true);
 }
 
 struct net_buf *msdu_buf(uint8_t handle, const uint8_t *msdu, size_t len)

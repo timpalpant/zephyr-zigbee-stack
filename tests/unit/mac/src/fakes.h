@@ -28,6 +28,12 @@ struct radio_state {
 	/* Set by start(), cleared by stop() */
 	bool started;
 	bool rx_on_when_idle;
+	/* configure() has no frame pending settings, as before the esp32 patch */
+	bool no_fpb;
+	/* Zigbee matching: short addresses whose data requests get an ACK without frame pending */
+	bool fpb_zigbee;
+	uint16_t idle[CONFIG_ZZB_BUF_COUNT];
+	int idle_count;
 };
 
 struct sent_frame {
@@ -78,6 +84,9 @@ DECLARE_FAKE_VOID_FUNC(zzb_mlme_assoc_conf, struct zzb_node *, uint16_t, enum zz
 DECLARE_FAKE_VOID_FUNC(zzb_mlme_beacon_notify_ind, struct zzb_node *, struct net_buf *, uint8_t,
 		       uint16_t);
 
+DECLARE_FAKE_VOID_FUNC(zzb_mlme_assoc_ind, struct zzb_node *, uint64_t, uint8_t);
+DECLARE_FAKE_VOID_FUNC(zzb_mlme_comm_status_ind, struct zzb_node *, uint64_t, enum zzb_mac_status);
+
 /* Suite hooks shared by the MAC suites: one node, its MAC initialized again before each test */
 void *mac_setup(void);
 void mac_before(void *fixture);
@@ -85,7 +94,7 @@ void mac_before(void *fixture);
 void mac_init_sleepy(void);
 /*
  * Checks that the MAC is idle and has released every buffer, that a node that is not sleepy has
- * not called configure() or stop(), and that only such a node holds the PM lock
+ * not changed RxOnWhenIdle or called stop(), and that only such a node holds the PM lock
  */
 void mac_after(void *fixture);
 
@@ -97,6 +106,11 @@ void run_stack(void);
 
 /* Passes frame to the radio port as a received frame */
 void inject(const uint8_t *frame, size_t len);
+/* The same for a frame whose ACK had the frame pending bit set */
+void inject_ack_fpb(const uint8_t *frame, size_t len);
+
+/* Returns whether the radio clears frame pending for data requests of short_addr */
+bool fpb_idle(uint16_t short_addr);
 
 /* Returns a buffer with the MSDU for MCPS-DATA.request to the parent, with ACK request */
 struct net_buf *msdu_buf(uint8_t handle, const uint8_t *msdu, size_t len);

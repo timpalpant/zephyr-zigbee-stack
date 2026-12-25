@@ -18,6 +18,13 @@ zephyr_library_sources(
 )
 zephyr_library_sources_ifdef(CONFIG_DT_HAS_ESPRESSIF_ESP32_IEEE802154_ENABLED common/eui64_esp32.c)
 zephyr_library_sources_ifdef(CONFIG_ZZB_MAC mac/assoc.c mac/mac.c mac/poll.c mac/scan.c mac/tx.c)
+zephyr_library_sources_ifdef(CONFIG_ZZB_ROUTER_CAPABLE
+  mac/coord/assoc_resp.c
+  mac/coord/beacon.c
+  mac/coord/coord.c
+  mac/coord/fpb.c
+  mac/coord/indirect.c
+)
 zephyr_library_sources_ifdef(CONFIG_ZZB_NWK
   nwk/addr_map.c
   nwk/ed_timeout.c

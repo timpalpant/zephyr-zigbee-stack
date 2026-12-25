@@ -162,6 +162,9 @@ int zzb_mac_init(struct zzb_node *node, const struct device *radio)
 	};
 	k_fifo_init(&node->mac.tx_fifo);
 	k_work_init_delayable(&node->mac.timer, timer_handler);
+	if (IS_ENABLED(CONFIG_ZZB_ROUTER_CAPABLE)) {
+		zzb_mac_coord_init(node);
+	}
 
 	sys_put_le64(node->eui64, ext_addr);
 	set_filter(radio, IEEE802154_FILTER_TYPE_IEEE_ADDR,
@@ -222,7 +225,7 @@ void zzb_mac_cmd_done(struct zzb_node *node, enum zzb_mac_status status, bool fr
 	}
 }
 
-static bool same_addr(const struct zzb_mac_addr *a, const struct zzb_mac_addr *b)
+bool zzb_mac_same_addr(const struct zzb_mac_addr *a, const struct zzb_mac_addr *b)
 {
 	if (a->mode != b->mode) {
 		return false;
@@ -247,7 +250,7 @@ void zzb_radio_rx(struct zzb_radio_port *port, struct net_buf *buf)
 	net_buf_pull(buf, len);
 	meta->src = hdr.src;
 	meta->dst = hdr.dst;
-	meta->flags = hdr.flags;
+	meta->flags = (meta->flags & ZZB_FRAME_ACK_FPB) | hdr.flags;
 
 	if (node->mac.op == ZZB_MAC_OP_SCAN && hdr.type == ZZB_MAC_FRAME_BEACON) {
 		zzb_mac_scan_rx(node, buf);
@@ -255,13 +258,19 @@ void zzb_radio_rx(struct zzb_radio_port *port, struct net_buf *buf)
 	}
 
 	if (node->mac.op == ZZB_MAC_OP_POLL_RX && hdr.type == ZZB_MAC_FRAME_DATA &&
-	    same_addr(&hdr.src, &node->mac.coord)) {
+	    zzb_mac_same_addr(&hdr.src, &node->mac.coord)) {
 		zzb_mac_poll_rx(node, buf);
 		return;
 	}
 
 	if (node->mac.op == ZZB_MAC_OP_ASSOC_RX && hdr.type == ZZB_MAC_FRAME_CMD) {
 		zzb_mac_assoc_rx(node, buf);
+		return;
+	}
+
+	if (IS_ENABLED(CONFIG_ZZB_ROUTER_CAPABLE) && node->mac.op != ZZB_MAC_OP_SCAN &&
+	    hdr.type == ZZB_MAC_FRAME_CMD) {
+		zzb_mac_coord_rx(node, buf);
 		return;
 	}
 

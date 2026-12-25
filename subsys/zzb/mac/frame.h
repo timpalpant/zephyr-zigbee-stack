@@ -14,6 +14,19 @@
 /* Frame Control, Sequence Number, a PAN ID and two short addresses with PAN ID compression */
 #define ZZB_MAC_DATA_HDR_LEN 9
 
+/* Numeric values from 802.15.4-2006 */
+enum zzb_mac_status {
+	ZZB_MAC_STATUS_SUCCESS = 0x00,
+	/* Association status values of the association response command */
+	ZZB_MAC_STATUS_PAN_AT_CAPACITY = 0x01,
+	ZZB_MAC_STATUS_PAN_ACCESS_DENIED = 0x02,
+	ZZB_MAC_STATUS_CHANNEL_ACCESS_FAILURE = 0xe1,
+	ZZB_MAC_STATUS_NO_ACK = 0xe9,
+	ZZB_MAC_STATUS_NO_BEACON = 0xea,
+	ZZB_MAC_STATUS_NO_DATA = 0xeb,
+	ZZB_MAC_STATUS_TRANSACTION_EXPIRED = 0xf0,
+};
+
 enum zzb_mac_frame_type {
 	ZZB_MAC_FRAME_BEACON = 0,
 	ZZB_MAC_FRAME_DATA = 1,
@@ -35,6 +48,9 @@ size_t zzb_mac_hdr_len(const struct zzb_mac_hdr *hdr);
 
 /* Writes hdr with frame version 0 (R22 D.5) and returns its length. */
 size_t zzb_mac_hdr_write(const struct zzb_mac_hdr *hdr, uint8_t *p);
+
+/* Sets or clears the Frame Pending field of the header at p. */
+void zzb_mac_hdr_set_pending(uint8_t *p, bool pending);
 
 /*
  * Returns the header length, -EINVAL if the header is longer than len or has a reserved frame

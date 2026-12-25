@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+
+tests:
+  zzb.fuzz:
+    build_only: true
+    toolchain_allow:
+      - host/llvm
+      - llvm
+    platform_allow:
+      - native_sim/native/64

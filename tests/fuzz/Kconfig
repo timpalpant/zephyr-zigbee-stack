@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+
+config ZZB_FUZZ_IRQ
+	int "Interrupt that passes an input to the application"
+	default 3
+
+source "Kconfig.zephyr"

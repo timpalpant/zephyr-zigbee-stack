@@ -35,7 +35,7 @@ DEFINE_FAKE_VOID_FUNC(zzb_mlme_assoc_conf, struct zzb_node *, uint16_t, enum zzb
 DEFINE_FAKE_VOID_FUNC(zzb_mlme_beacon_notify_ind, struct zzb_node *, struct net_buf *, uint8_t,
 		      uint16_t);
 
-static const struct ieee802154_radio_api radio_api = {
+static DEVICE_API(ieee802154_radio, radio_api) = {
 	.get_capabilities = radio_get_caps,
 	.start = radio_start,
 	.stop = radio_stop,

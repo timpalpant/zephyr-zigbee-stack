@@ -86,7 +86,10 @@ int zzb_zcl_attr_encode(const struct zzb_zcl_cluster *cl, const struct zzb_zcl_a
 		}
 
 		p[0] = n;
-		memcpy(p + 1, octstr + 1, n);
+		if (n > 0) {
+			memcpy(p + 1, octstr + 1, n);
+		}
+
 		return 1 + n;
 	default:
 		n = zzb_zcl_type_len(attr->type);

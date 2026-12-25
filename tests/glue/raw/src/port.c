@@ -23,7 +23,7 @@ FAKE_VOID_FUNC(zzb_radio_rx, struct zzb_radio_port *, struct net_buf *);
 FAKE_VOID_FUNC(zzb_radio_tx_done, struct zzb_radio_port *, struct net_buf *, enum zzb_mac_status,
 	       bool);
 
-static const struct ieee802154_radio_api radio_api = {
+static DEVICE_API(ieee802154_radio, radio_api) = {
 	.get_capabilities = radio_get_caps,
 	.cca = radio_cca,
 	.tx = radio_tx,
@@ -306,19 +306,26 @@ ZTEST(zzb_radio_raw, test_sw_csma_ca_gives_up_after_max_backoffs)
 	zassert_false(zzb_radio_tx_done_fake.arg3_val);
 }
 
-/* k_cycle_get_64() at the last tx(); native_sim counts cycles in microseconds */
-static uint64_t tx_cycles;
+/* k_cycle_get_64() at each tx(); native_sim counts cycles in microseconds */
+static uint64_t tx_cycles[5];
 
 static int tx_record_time(const struct device *dev, enum ieee802154_tx_mode mode,
 			  struct net_pkt *pkt, struct net_buf *frag)
 {
-	tx_cycles = k_cycle_get_64();
-	return 0;
+	zassert_true(radio_tx_fake.call_count <= ARRAY_SIZE(tx_cycles));
+	tx_cycles[radio_tx_fake.call_count - 1] = k_cycle_get_64();
+	return radio_tx_fake.return_val;
+}
+
+/* Upper bound of a backoff in microseconds: 2^be - 1 periods and the rounding of k_sleep() */
+static uint64_t max_backoff(uint8_t be)
+{
+	return BIT_MASK(be) * 320 + 2 * USEC_PER_SEC / CONFIG_SYS_CLOCK_TICKS_PER_SEC;
 }
 
 /*
- * CONFIG_ZZB_RADIO_TX_BACKOFF: before the CSMA-CA of the driver the port waits 0 to 7 unit backoff
- * periods of 320 us, as for esp32, whose CSMA-CA does one CCA without backoff
+ * CONFIG_ZZB_RADIO_TX_BACKOFF: the port runs the backoffs of CSMA-CA around the tx() of a driver
+ * that does one CCA, as esp32 does
  */
 ZTEST(zzb_radio_raw, test_tx_backs_off_before_hardware_csma_ca)
 {
@@ -328,21 +335,83 @@ ZTEST(zzb_radio_raw, test_tx_backs_off_before_hardware_csma_ca)
 		ztest_test_skip();
 	}
 
-	radio_tx_fake.custom_fake = tx_record_time;
 	for (int i = 0; i < 32; i++) {
 		uint64_t start = k_cycle_get_64();
 		uint64_t wait;
 
+		RESET_FAKE(radio_tx);
+		radio_tx_fake.custom_fake = tx_record_time;
 		transmit(tx_buf(bcast_frame, sizeof(bcast_frame)));
-		wait = tx_cycles - start;
-		zassert_true(wait <= 7 * 320, "waited %llu us", wait);
-		waits |= BIT(wait / 320);
+		wait = tx_cycles[0] - start;
+		zassert_true(wait <= max_backoff(3), "waited %llu us", wait);
+		waits |= BIT(MIN(wait / 320, 7));
 	}
 
 	zassert_equal(radio_cca_fake.call_count, 0);
 	zassert_equal(radio_tx_fake.arg1_val, IEEE802154_TX_MODE_CSMA_CA);
 	/* More than one bit: the waits differ */
 	zassert_not_equal(waits & (waits - 1), 0, "one backoff for all frames");
+}
+
+ZTEST(zzb_radio_raw, test_hw_csma_ca_retries_busy_channel)
+{
+	int tx_results[] = {-EBUSY, -EBUSY, 0};
+
+	if (!IS_ENABLED(CONFIG_ZZB_RADIO_TX_BACKOFF)) {
+		ztest_test_skip();
+	}
+
+	SET_RETURN_SEQ(radio_tx, tx_results, ARRAY_SIZE(tx_results));
+	transmit(tx_buf(bcast_frame, sizeof(bcast_frame)));
+
+	zassert_equal(radio_tx_fake.call_count, 3);
+	zassert_equal(zzb_radio_tx_done_fake.arg2_val, ZZB_MAC_STATUS_SUCCESS);
+}
+
+/* A driver with a complete CSMA-CA has made all attempts when it returns -EBUSY */
+ZTEST(zzb_radio_raw, test_hw_csma_ca_attempts_on_busy_channel)
+{
+	static const uint8_t be[] = {3, 4, 5, 5, 5};
+	unsigned int attempts = IS_ENABLED(CONFIG_ZZB_RADIO_TX_BACKOFF) ? ARRAY_SIZE(be) : 1;
+	bool grown = false;
+
+	for (int i = 0; i < 32; i++) {
+		RESET_FAKE(radio_tx);
+		radio_tx_fake.return_val = -EBUSY;
+		radio_tx_fake.custom_fake = tx_record_time;
+		transmit(tx_buf(bcast_frame, sizeof(bcast_frame)));
+
+		zassert_equal(radio_tx_fake.call_count, attempts);
+		zassert_equal(zzb_radio_tx_done_fake.arg2_val,
+			      ZZB_MAC_STATUS_CHANNEL_ACCESS_FAILURE);
+		for (unsigned int n = 1; n < attempts; n++) {
+			uint64_t wait = tx_cycles[n] - tx_cycles[n - 1];
+
+			zassert_true(wait <= max_backoff(be[n]), "attempt %u after %llu us", n,
+				     wait);
+			grown |= wait > max_backoff(be[0]);
+		}
+	}
+
+	zassert_equal(grown, attempts > 1);
+}
+
+/* A preemptible thread runs before tx() of the cooperative stack thread only if the backoff sleeps */
+ZTEST(zzb_radio_raw, test_backoff_leaves_cpu_to_other_threads)
+{
+	bool ran = false;
+
+	k_thread_priority_set(k_current_get(), K_PRIO_PREEMPT(0));
+	init_without_hw_csma();
+	for (int i = 0; i < 32; i++) {
+		RESET_FAKE(radio_tx);
+		zassert_ok(zzb_radio_tx(&port, tx_buf(bcast_frame, sizeof(bcast_frame))));
+		ran |= radio_tx_fake.call_count == 0;
+		flush_tx();
+		zassert_equal(radio_tx_fake.call_count, 1);
+	}
+
+	zassert_true(ran);
 }
 
 ZTEST_SUITE(zzb_radio_raw, NULL, NULL, before, NULL, NULL);

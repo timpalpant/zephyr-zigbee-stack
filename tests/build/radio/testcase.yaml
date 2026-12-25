@@ -8,6 +8,7 @@ tests:
       - native_sim/native/64
       - nrf52840dk/nrf52840
       - esp32c6_devkitc/esp32c6/hpcore
+      - xiao_esp32c6/esp32c6/hpcore
       - esp32h2_devkitm/esp32h2
   # The esp32 driver has no #if branch for CONFIG_NET_L2_CUSTOM_IEEE802154
   zzb.build.radio.custom_l2:
@@ -21,6 +22,7 @@ tests:
     platform_allow:
       - nrf52840dk/nrf52840
       - esp32c6_devkitc/esp32c6/hpcore
+      - xiao_esp32c6/esp32c6/hpcore
       - esp32h2_devkitm/esp32h2
     extra_args: SB_CONFIG_BOOTLOADER_MCUBOOT=y
     extra_configs:

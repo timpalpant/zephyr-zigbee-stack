@@ -19,7 +19,7 @@
 static void set_filter(const struct device *dev, enum ieee802154_filter_type type,
 		       struct ieee802154_filter filter)
 {
-	const struct ieee802154_radio_api *api = dev->api;
+	const struct ieee802154_radio_driver_api *api = dev->api;
 
 	api->filter(dev, true, type, &filter);
 }
@@ -81,7 +81,7 @@ static void set_pm_lock(struct zzb_node *node, bool on)
 /* The receiver of a sleepy node is on only during MLME procedures */
 static void set_rx_on_when_idle(struct zzb_node *node, bool on)
 {
-	const struct ieee802154_radio_api *api = node->port.dev->api;
+	const struct ieee802154_radio_driver_api *api = node->port.dev->api;
 
 	if (!node->sleepy) {
 		return;
@@ -98,7 +98,7 @@ static void set_rx_on_when_idle(struct zzb_node *node, bool on)
 
 int zzb_mac_set_radio_channel(struct zzb_node *node, uint8_t channel)
 {
-	const struct ieee802154_radio_api *api = node->port.dev->api;
+	const struct ieee802154_radio_driver_api *api = node->port.dev->api;
 	int err;
 
 	api->set_channel(node->port.dev, channel);
@@ -137,7 +137,7 @@ static void timer_handler(struct k_work *work)
 
 int zzb_mac_init(struct zzb_node *node, const struct device *radio)
 {
-	const struct ieee802154_radio_api *api = radio->api;
+	const struct ieee802154_radio_driver_api *api = radio->api;
 	uint8_t ext_addr[8];
 	int err;
 

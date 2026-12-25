@@ -8,7 +8,7 @@
 ![Zigbee PRO R22](https://img.shields.io/badge/Zigbee_PRO-R22-0e7c86?style=flat-square&labelColor=2b2f36)
 ![BDB 3.0.1](https://img.shields.io/badge/BDB-3.0.1-0e7c86?style=flat-square&labelColor=2b2f36)
 ![ZCL rev 8](https://img.shields.io/badge/ZCL-rev_8-0e7c86?style=flat-square&labelColor=2b2f36)
-![Zephyr v4.4.2](https://img.shields.io/badge/Zephyr-v4.4.2-6f42c1?style=flat-square&labelColor=2b2f36)
+![Zephyr main](https://img.shields.io/badge/Zephyr-main-6f42c1?style=flat-square&labelColor=2b2f36)
 ![License Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-3b82c4?style=flat-square&labelColor=2b2f36)
 
 [Overview](#overview) · [Getting started](#getting-started) · [Features](#features) · [Samples](#samples) · [Documentation](#documentation) · [License](#license)
@@ -27,9 +27,10 @@ Zephyr has no Zigbee stack of its own. The existing stacks come with vendor SDKs
 
 ### Requirements
 
-- Zephyr v4.4.2 with the Zephyr SDK. Other Zephyr versions are not tested.
+- The Zephyr revision in `west.yml` with the Zephyr SDK: Zephyr main plus the commits of https://github.com/timpalpant/zephyr. Other Zephyr versions are not tested.
 - A settings backend (NVS or ZMS) on a flash partition. The stack keeps the network state, keys, frame counters and attributes there.
 - ESP32 targets: the Espressif binary blobs.
+- Sleepy ESP32-C6 devices: `CONFIG_PM=y` and `CONFIG_IEEE802154_ESP32_SLEEP_ENABLE=y` power down the radio and let the SoC enter light sleep between polls. Built only, not measured on hardware yet.
 
 ### Standalone workspace
 
@@ -53,7 +54,7 @@ manifest:
     - name: zephyr-zigbee-stack
       remote: zzb
       revision: master
-      import: true    # Zephyr v4.4.2 and the modules zzb needs
+      import: true    # Zephyr and the modules zzb needs
 ```
 
 `master` is the latest release. To fix the version, set `revision` (or `--mr`) to the tag of the needed release.
@@ -145,7 +146,6 @@ Device types: all types of the Device Type Library rev 2 except the Range Extend
 - Router, coordinator, trust center and network co-processor roles (planned).
 - Zigbee R23 features, Sub-GHz, touchlink, Green Power, Zigbee Direct.
 - APS fragmentation and distributed security.
-- Low-power mode of the ESP32 radio: the driver in Zephyr v4.4.2 lacks it, so the radio PHY of a sleepy ESP32 device stays powered.
 - EmberZNet (EZSP) coordinators are not checked yet.
 
 ### Hardware

@@ -118,6 +118,9 @@ struct zzb_nwk_neighbor {
 	uint16_t short_addr;
 	enum zzb_nwk_device_type device_type;
 	enum zzb_nwk_relationship relationship;
+	/* Capability Information of a child, and its receiver on when idle bit */
+	uint8_t capability;
+	bool rx_on_when_idle;
 	uint8_t lqi;
 	/* Lowest accepted incoming frame counter per key slot (R22 4.3.1.2 step 6) */
 	uint32_t in_fc[2];
@@ -195,6 +198,10 @@ struct zzb_nwk {
 	int64_t poll_last;
 	int64_t fast_poll_end;
 	uint8_t poll_holds;
+	/* NLME-START-ROUTER.request has started the node */
+	bool started;
+	/* Ends permit joining */
+	struct k_work_delayable permit_timer;
 };
 
 /* Clears the NWK state. The NIB has no PAN ID, no network address and a random sequence number. */
@@ -351,6 +358,26 @@ int zzb_nlme_join_req(struct zzb_node *node, uint64_t ext_pan_id, enum zzb_nwk_j
 void zzb_nlme_join_conf(struct zzb_node *node, uint8_t status);
 
 /*
+ * NLME-START-ROUTER.request: the node answers beacon requests and accepts children. Returns
+ * -ENOTSUP on a node that is not a router, -EBUSY while an NLME procedure runs, -ENOTCONN off a
+ * network or without a network key, or an error of MLME-START.request.
+ */
+int zzb_nlme_start_router_req(struct zzb_node *node);
+
+/*
+ * NLME-PERMIT-JOINING.request for duration seconds; 0 ends it and 0xff has no time limit. Returns
+ * -ENOTCONN on a router that is not started.
+ */
+int zzb_nlme_permit_joining_req(struct zzb_node *node, uint8_t duration);
+
+/*
+ * Defined by APS. NLME-JOIN.indication: a device has joined the node as its child. secure tells
+ * whether a rejoin had NWK security.
+ */
+void zzb_nlme_join_ind(struct zzb_node *node, uint16_t short_addr, uint64_t ext_addr,
+		       uint8_t capability, enum zzb_nwk_join_method method, bool secure);
+
+/*
  * NLME-LEAVE.request of an end device, which removes itself and has no children. Returns -EBUSY
  * while an NLME procedure runs, -ENOTCONN off a network or without a parent, or an error of
  * zzb_nwk_send_cmd(), -ENOENT without a network key.
@@ -392,6 +419,12 @@ struct zzb_nwk_neighbor *zzb_nwk_neighbor_find_ext(struct zzb_node *node, uint64
 struct zzb_nwk_neighbor *zzb_nwk_neighbor_find_short(struct zzb_node *node, uint16_t short_addr);
 struct zzb_nwk_neighbor *zzb_nwk_neighbor_parent(struct zzb_node *node);
 
+static inline bool zzb_nwk_is_child(const struct zzb_nwk_neighbor *nb)
+{
+	return nb->relationship == ZZB_NWK_REL_CHILD ||
+	       nb->relationship == ZZB_NWK_REL_UNAUTH_CHILD;
+}
+
 /* Within NWK */
 
 /* The slot of the valid network key with sequence number seq, or -ENOENT */
@@ -410,6 +443,9 @@ int zzb_nwk_send(struct zzb_node *node, struct net_buf *buf, struct zzb_nwk_hdr 
 int zzb_nwk_send_cmd(struct zzb_node *node, struct zzb_nwk_hdr *hdr, const struct zzb_nwk_cmd *cmd,
 		     uint16_t mac_dst, bool ack);
 
+/* R22 3.6.1.4.2: a random address excluding 0x0000 and the broadcast addresses */
+uint16_t zzb_nwk_random_addr(void);
+
 /* Removes the entries without relationship; the beacons of the scan mark the potential parents */
 void zzb_nwk_start_scan(struct zzb_node *node);
 
@@ -419,7 +455,7 @@ void zzb_nwk_start_join(struct zzb_node *node, uint64_t ext_pan_id, uint8_t capa
 /* The suitable parent with the highest LQI, or NULL */
 struct zzb_nwk_neighbor *zzb_nwk_select_parent(struct zzb_node *node, bool rejoin);
 
-/* Makes parent the only neighbor entry; the NIB takes its network */
+/* Removes the neighbor entries except parent and the children of the node; the NIB takes its network */
 void zzb_nwk_become_child(struct zzb_node *node, struct zzb_nwk_neighbor *parent);
 
 void zzb_nwk_rejoin_init(struct zzb_node *node);

@@ -89,6 +89,11 @@ static void init_handler(struct k_work *work)
 		return;
 	}
 
+	if (cfg->router && (cfg->sleepy || !IS_ENABLED(CONFIG_ZZB_ROUTER_CAPABLE))) {
+		req->err = -ENOTSUP;
+		return;
+	}
+
 	node = free_node();
 	if (node == NULL) {
 		req->err = -ENOMEM;
@@ -112,6 +117,7 @@ static void init_handler(struct k_work *work)
 		.zcl_cmd_cb = cfg->zcl_cmd_cb,
 		.ota_cb = cfg->ota_cb,
 		.sleepy = cfg->sleepy,
+		.router = cfg->router,
 	};
 	memcpy(node->install_key, key, sizeof(key));
 

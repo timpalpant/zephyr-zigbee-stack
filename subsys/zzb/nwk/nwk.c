@@ -9,6 +9,7 @@
 #include "mac/mac.h"
 #include "nwk/frame.h"
 #include "nwk/nwk.h"
+#include "nwk/router/router.h"
 
 /* Network addresses from 0xfff8 are broadcast or reserved */
 #define FIRST_SPECIAL_ADDR 0xfff8
@@ -22,6 +23,7 @@ void zzb_nwk_init(struct zzb_node *node)
 	k_work_cancel_delayable(&node->nwk.keepalive);
 	k_work_cancel_delayable(&node->nwk.timer);
 	k_work_cancel_delayable(&node->nwk.poll_timer);
+	k_work_cancel_delayable(&node->nwk.permit_timer);
 	node->nwk = (struct zzb_nwk){0};
 	node->nwk.nib = (struct zzb_nib){
 		.pan_id = 0xffff,
@@ -32,6 +34,16 @@ void zzb_nwk_init(struct zzb_node *node)
 	zzb_nwk_ed_timeout_init(node);
 	zzb_nwk_rejoin_init(node);
 	zzb_nwk_poll_init(node);
+	if (IS_ENABLED(CONFIG_ZZB_ROUTER_CAPABLE)) {
+		zzb_nwk_router_init(node);
+	}
+}
+
+static bool is_sleepy_child(struct zzb_node *node, uint16_t short_addr)
+{
+	const struct zzb_nwk_neighbor *nb = zzb_nwk_neighbor_find_short(node, short_addr);
+
+	return nb != NULL && zzb_nwk_is_child(nb) && !nb->rx_on_when_idle;
 }
 
 int zzb_nwk_send(struct zzb_node *node, struct net_buf *buf, struct zzb_nwk_hdr *hdr,
@@ -70,6 +82,9 @@ int zzb_nwk_send(struct zzb_node *node, struct net_buf *buf, struct zzb_nwk_hdr 
 		.short_addr = mac_dst,
 	};
 	meta->flags = ack ? ZZB_FRAME_ACK_REQ : 0;
+	if (node->router && is_sleepy_child(node, mac_dst)) {
+		meta->flags |= ZZB_FRAME_INDIRECT;
+	}
 
 	err = zzb_mcps_data_req(node, buf);
 	if (err) {
@@ -217,7 +232,7 @@ static int rx_frame(struct zzb_node *node, struct net_buf *buf, struct zzb_nwk_h
 	}
 
 	/* An end device drops frames with the end device initiator bit (R22 3.6.2.2) */
-	if (!for_node(node, hdr) || (hdr->flags & ZZB_NWK_ED_INITIATOR)) {
+	if (!for_node(node, hdr) || (!node->router && (hdr->flags & ZZB_NWK_ED_INITIATOR))) {
 		return -EINVAL;
 	}
 

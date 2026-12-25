@@ -32,6 +32,16 @@ DEFINE_FAKE_VALUE_FUNC(int, zzb_mlme_poll_req, struct zzb_node *, const struct z
 DEFINE_FAKE_VALUE_FUNC(int, zzb_mlme_set_channel, struct zzb_node *, uint8_t);
 DEFINE_FAKE_VOID_FUNC(zzb_nlme_leave_conf, struct zzb_node *, uint8_t);
 DEFINE_FAKE_VOID_FUNC(zzb_nlme_leave_ind, struct zzb_node *, uint64_t, bool);
+DEFINE_FAKE_VALUE_FUNC(int, zzb_mlme_start_req, struct zzb_node *);
+DEFINE_FAKE_VOID_FUNC(zzb_mlme_set_assoc_permit, struct zzb_node *, bool);
+DEFINE_FAKE_VOID_FUNC(zzb_mlme_set_beacon_payload, struct zzb_node *, const uint8_t *, size_t);
+DEFINE_FAKE_VALUE_FUNC(int, zzb_mlme_assoc_rsp, struct zzb_node *, uint64_t, uint16_t,
+			    enum zzb_mac_status);
+DEFINE_FAKE_VALUE_FUNC(int, zzb_mac_add_child, struct zzb_node *, uint16_t);
+DEFINE_FAKE_VOID_FUNC(zzb_mac_remove_child, struct zzb_node *, uint16_t);
+DEFINE_FAKE_VOID_FUNC(zzb_mac_stop_parent, struct zzb_node *);
+DEFINE_FAKE_VOID_FUNC(zzb_nlme_join_ind, struct zzb_node *, uint16_t, uint64_t, uint8_t,
+		      enum zzb_nwk_join_method, bool);
 
 const uint8_t test_key[ZZB_SEC_KEY_LEN] = {0x01, 0x02, 0x03};
 
@@ -112,6 +122,14 @@ void reset_fakes(void)
 	RESET_FAKE(zzb_mlme_set_channel);
 	RESET_FAKE(zzb_nlme_leave_conf);
 	RESET_FAKE(zzb_nlme_leave_ind);
+	RESET_FAKE(zzb_mlme_start_req);
+	RESET_FAKE(zzb_mlme_set_assoc_permit);
+	RESET_FAKE(zzb_mlme_set_beacon_payload);
+	RESET_FAKE(zzb_mlme_assoc_rsp);
+	RESET_FAKE(zzb_mac_add_child);
+	RESET_FAKE(zzb_mac_remove_child);
+	RESET_FAKE(zzb_mac_stop_parent);
+	RESET_FAKE(zzb_nlme_join_ind);
 	FFF_RESET_HISTORY();
 	receive_flags = 0;
 

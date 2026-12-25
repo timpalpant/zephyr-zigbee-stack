@@ -61,10 +61,14 @@ struct net_buf *zzb_mac_indirect_find(struct zzb_node *node, const struct zzb_ma
 void zzb_mac_indirect_drop(struct zzb_node *node, struct net_buf *buf);
 /* Answers a data request of src; ack_fpb is the frame pending bit of the ACK it got */
 void zzb_mac_indirect_send(struct zzb_node *node, const struct zzb_mac_addr *src, bool ack_fpb);
+/* Ends every frame of the queue with TRANSACTION_EXPIRED */
+void zzb_mac_indirect_flush(struct zzb_node *node);
 void zzb_mac_indirect_done(struct zzb_node *node, struct net_buf *buf, enum zzb_mac_status status);
 
 /* Selects Zigbee matching in the radio and clears its table */
 void zzb_mac_fpb_start(struct zzb_node *node);
+/* Removes the children and clears the table of the radio */
+void zzb_mac_fpb_stop(struct zzb_node *node);
 /* Sets the entry of dst in the radio from the child table and the indirect queue */
 void zzb_mac_fpb_update(struct zzb_node *node, const struct zzb_mac_addr *dst);
 

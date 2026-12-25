@@ -196,7 +196,7 @@ The nrf5 driver sets its EUI-64 only in its iface init, which raw mode does not 
 
 ### Parent side
 
-`CONFIG_ZZB_ROUTER_CAPABLE` builds `mac/coord/`. NWK has no parent side yet, so the option requires `CONFIG_ZZB_NWK` off, and only `tests/unit/mac` enables it (scenario `zzb.unit.mac.router`).
+`CONFIG_ZZB_ROUTER_CAPABLE` builds `mac/coord/` and `nwk/router/` (section 10). APS has no parent side yet, so the option requires `CONFIG_ZZB_APS` off, and only the scenarios `zzb.unit.mac.router` and `zzb.unit.nwk.router` enable it.
 
 - `zzb_mlme_start_req()` starts the parent side: a node with a short address that is not sleepy then answers beacon requests, association requests and data requests. Commands before the start and during a scan are dropped. There are no periodic beacons (beacon order 15).
 - A beacon holds macBeaconPayload, set by NWK with `zzb_mlme_set_beacon_payload()`, and the association permit bit from macAssociationPermit. One beacon at a time is in the TX FIFO; it answers every request that arrives before it is sent.
@@ -204,6 +204,7 @@ The nrf5 driver sets its EUI-64 only in its iface init, which raw mode does not 
 - MCPS-DATA.request with `ZZB_FRAME_INDIRECT` puts the frame in the indirect queue, a list of at most `CONFIG_ZZB_MAC_INDIRECT_COUNT` frames; a full queue returns `-ENOBUFS`, so sleepy children cannot take all buffers from reception. NWK sets the flag for frames to sleepy children.
 - A data request sends the oldest frame whose destination equals its source address, with frame pending set while another one waits. An indirect frame has no MAC retries: without an ACK it returns to the head of the queue, and the next data request sends it again with the same sequence number (802.15.4 5.1.6.4.3). A frame expires macTransactionPersistenceTime after its request, whatever its attempts, with TRANSACTION_EXPIRED in the confirm.
 - `zzb_mac_add_child()` and `zzb_mac_remove_child()` tell the MAC the sleepy children, at most `CONFIG_ZZB_CHILD_COUNT`. `coord/fpb.c` lists in the radio each child that has no frame in the queue or in flight, so its data request gets an ACK without frame pending and it sleeps at once. The data requests of other devices get frame pending, and NWK can answer them with a leave.
+- `zzb_mac_stop_parent()` ends the parent side when the node leaves its network: association permit is cleared, the children are removed and the queued frames end with TRANSACTION_EXPIRED. A frame that is in the radio at that moment does not return to the queue.
 - A data request that got frame pending while nothing waits is answered with a zero-length data frame (section 8). This covers a radio without the table, a child that does not fit in it, and a table updated after the ACK.
 
 ### Device side
@@ -231,7 +232,7 @@ The 2011 text of the macMaxFrameTotalWaitTime formula has 2^macMinBE in its seco
 
 ## 10. NWK
 
-`CONFIG_ZZB_NWK` builds `nwk/`, `common/fc.c` and `storage/settings.c`. It selects `CONFIG_SETTINGS`; the application enables the settings backend (section 15). Milestone 8 implements the end device side of join, rejoin, leave and the End Device Timeout; the parent side is part of the router (milestone 20).
+`CONFIG_ZZB_NWK` builds `nwk/`, `common/fc.c` and `storage/settings.c`. It selects `CONFIG_SETTINGS`; the application enables the settings backend (section 15). Milestone 8 implements the end device side of join, rejoin, leave and the End Device Timeout; the parent side is described under Parent side below.
 
 ### Frame codec
 
@@ -249,7 +250,7 @@ The 2011 text of the macMaxFrameTotalWaitTime formula has 2^macMinBE in its seco
 - `zzb_nlme_set_channel(node, channel, update_id)` is NLME-SET of the channel of nwkMacInterfaceTable and of nwkUpdateId, which ZDO calls for a channel change (section 12). It returns `-EINVAL` for a channel outside 11 to 26 and `-EBUSY` while an NLME procedure runs. It calls MLME-SET of the channel first and writes the NIB and saves the NWK records only when that succeeds, so an MLME error (`-EBUSY` during a poll) does not leave the NIB on a channel other than the channel of the radio.
 - NLME-GET: `zzb_nlme_get_short_addr()`, `zzb_nlme_get_ext_pan_id()` and `zzb_nlme_get_capability()` give ZDO nwkNetworkAddress, nwkExtendedPANID and nwkCapabilityInformation.
 - `zzb_nwk_key_pending(node)` tells APS whether the network key is pending, the joined and unauthorized state of R22 4.4.1.2.
-- A neighbor table entry holds the extended address, network address, device type, relationship, LQI and two incoming frame counters, one per key slot (R22 4.3.1.2 bounds the counters by the number of keys times the number of neighbors). The discovery fields of R22 Table 3-64 are the parsed beacon payload (`struct zzb_nwk_beacon`), the PAN ID, the channel, permit joining and potential parent. The device type is coordinator when the beacon has the PAN Coordinator bit of the Superframe Specification set, otherwise router. RxOnWhenIdle, timeout and keepalive describe children and come with the router (milestone 20). The table has `CONFIG_ZZB_NEIGHBOR_COUNT` entries (default 16); add returns NULL when it is full.
+- A neighbor table entry holds the extended address, network address, device type, relationship, LQI and two incoming frame counters, one per key slot (R22 4.3.1.2 bounds the counters by the number of keys times the number of neighbors). The discovery fields of R22 Table 3-64 are the parsed beacon payload (`struct zzb_nwk_beacon`), the PAN ID, the channel, permit joining and potential parent. The device type is coordinator when the beacon has the PAN Coordinator bit of the Superframe Specification set, otherwise router. RxOnWhenIdle and the capability describe children. Timeout and keepalive come with child aging (milestone 20). The table has `CONFIG_ZZB_NEIGHBOR_COUNT` entries (default 16, or 32 with `CONFIG_ZZB_ROUTER_CAPABLE`); add returns NULL when it is full.
 - `zzb_nwk_neighbor_find_short()` skips entries with relationship none, which come from beacons, so the next hop of NLDE-DATA and the LQI update use only the parent and children.
 
 ### Address map
@@ -266,7 +267,6 @@ Two functions secure and unsecure in place a buffer whose data starts at the NWK
 - Incoming: the auxiliary header must have key identifier 1 and the extended nonce, otherwise `-EINVAL`. A frame counter of 2^32-1 or below the stored counter gives `-EALREADY`. The key slot is found by the key sequence number and the neighbor by the source address of the auxiliary header; a missing slot or neighbor gives `-ENOENT`. A MIC mismatch gives `-EBADMSG`. After verification the counter of the slot is set to the received counter + 1.
 - During a rejoin the candidate parent may be known only from its beacon, with extended address 0. A frame whose MAC source is the short address of that candidate is then verified against the candidate entry, which takes the source address of the auxiliary header after the MIC check (R22 3.6.1.9.2). Outside a rejoin, frames from devices without a neighbor entry are dropped; an end device receives a broadcast relayed by another router again from its parent.
 - A frame secured with the key of the slot written last, when that slot is not active, makes that key active (R22 4.3.1.2 step 7) and saves the key record. A frame secured with the older key does not switch back.
-- R22 4.3.1.2 step 8 (unauthenticated child) is part of the router (milestone 20).
 
 ### Data service
 
@@ -312,7 +312,7 @@ R22 3.6.2.2:
 
 ### Join
 
-- `zzb_nlme_join_req(node, ext_pan_id, method, channels, duration, capability, secure)` takes method `ZZB_NWK_JOIN_ASSOC` (0x00) or `ZZB_NWK_JOIN_REJOIN` (0x02). It returns `-EINVAL` for extended PAN ID 0, and `-ENOTSUP` for orphaning, a channel change and the router device type (until milestone 20). Every join first sets nwkParentInformation to 0 (R22 3.2.2.13.3) and stops the keepalive.
+- `zzb_nlme_join_req(node, ext_pan_id, method, channels, duration, capability, secure)` takes method `ZZB_NWK_JOIN_ASSOC` (0x00) or `ZZB_NWK_JOIN_REJOIN` (0x02). It returns `-EINVAL` for extended PAN ID 0, and `-ENOTSUP` for orphaning, a channel change and a device type other than the role of the node. Every join first sets nwkParentInformation to 0 (R22 3.2.2.13.3) and stops the keepalive.
 - Association (R22 3.6.1.4.1): channels and duration are ignored, since the channel comes from the neighbor entry and BDB 8.2 passes 0; R22 3.2.2.13.3 requires a single channel. The request returns `-EALREADY` on a node on a network (R22 INVALID_REQUEST) and `-ENETUNREACH` without a candidate (R22 NOT_PERMITTED). MLME-ASSOCIATE goes to the channel, PAN ID and short address of the candidate. After a failure the next candidate is tried; without one the confirm carries the last MAC status. On success the candidate becomes the parent with the extended address from MLME-GET of macCoordExtendedAddress, the other entries are removed, the NIB takes the PAN ID and address that the MAC already holds, and the key becomes pending. Nothing is saved until the key arrives.
 - Rejoin (R22 3.6.1.4.2): an active scan of channels, or of the channel of the network when channels is 0 (BDB 7.1 passes 0). Only beacons with the requested extended PAN ID are used. The NIB PAN ID and the MAC channel are set to those of the candidate. The source address is nwkNetworkAddress; when it is not valid, a random address from 0x0001 to 0xfff7 is written to the NIB and the MAC, since the rejoin response is addressed to it. The rejoin request has radius 1, the source IEEE address, the destination IEEE address when the candidate's is known, NWK security when secure, and the capability with allocate address 0 (stochastic addressing).
 - After the confirm of the rejoin request with SUCCESS, NWK waits macResponseWaitTime (491.52 ms) for the rejoin response; a response that arrives before the confirm is accepted too. The response must come from the candidate, with the EUI-64 of the node as destination IEEE address, the IEEE address of the candidate as source when it is known, status SUCCESS and an address below 0xfff8. While a rejoin runs, all other frames are dropped.
@@ -355,6 +355,18 @@ While the node has a parent and no NLME procedure runs, NO_ACK in MCPS-DATA.conf
 - A received network status command produces `zzb_nlme_nwk_status_ind(node, code, addr)` with the address in the payload, or the NWK source address when the payload has none. Commands with parent link failure (0x09) or network address update (0x10) are dropped: R22 Table 3-51 defines both for the local device, and a frame from another device must not make BDB rejoin.
 - On a node on a network with no NLME procedure running, a frame to the address of the node with a destination IEEE address other than its EUI-64 (R22 3.6.1.9.2, checked after NWK security) is dropped. The node broadcasts a network status command with address conflict (0x0d) and its address to 0xfffd, with the source IEEE address and NWK security, as MAC unicast to the parent without ACK request, and issues NLME-NWK-STATUS.indication with the same code and address; BDB rejoins. The random jitter of R22 3.6.1.9.3 is not applied, because the frame of an end device goes to its parent, which applies the jitter when it relays the broadcast.
 - An unsolicited rejoin response from the parent with a new address sets the address, saves the NWK records and produces NLME-NWK-STATUS.indication with network address update (0x10) and the new address (R22 3.6.1.9.3).
+
+### Parent side
+
+`nwk/router/` holds the parent side. `cfg->router` selects the role of a node for its lifetime; `zzb_node_init()` returns `-ENOTSUP` for a router that is sleepy or built without `CONFIG_ZZB_ROUTER_CAPABLE`.
+
+- `zzb_nlme_start_router_req(node)` is NLME-START-ROUTER.request: on a network with the network key it starts the parent side of the MAC. The beacon payload has the depth of the parent + 1, at most 15, and the same capacity for routers and end devices: a free neighbor entry and fewer than `CONFIG_ZZB_CHILD_COUNT` children. NWK passes it to the MAC again after each change of the children, the update ID or the parent.
+- `zzb_nlme_permit_joining_req(node, duration)` is NLME-PERMIT-JOINING.request: 0 ends it, 0xff has no limit, other values are seconds.
+- Association (R22 3.6.1.4.1): a new device gets a random address that is not the address of the node, of a neighbor or of an entry of nwkAddressMap. It enters the neighbor table as an unauthenticated child with its capability, and the first frame it secures with the network key makes it a child (R22 4.3.1.2 step 8). A known device keeps its address and starts again as an unauthenticated child. MLME-COMM-STATUS with SUCCESS produces `zzb_nlme_join_ind(node, short_addr, ext_addr, capability, method, secure)`, the "device joined" path of section 18; TRANSACTION_EXPIRED removes the child. A full table answers PAN_AT_CAPACITY.
+- An association request has no security. One that carries the IEEE address of the parent, the address of the node or 0 gets PAN_ACCESS_DENIED, so it cannot replace the parent entry.
+- Frames to a child whose capability has receiver on when idle 0 get `ZZB_FRAME_INDIRECT`.
+- A router sends no End Device Timeout Request and no keepalive, and does not report parent link failure, since its other neighbors also connect it to the network. It accepts frames with the end device initiator bit. A join or rejoin of a router needs router capacity in the beacon, and the router keeps its children.
+- Leave without rejoin and NLME-RESET stop the parent side.
 
 ## 11. APS
 

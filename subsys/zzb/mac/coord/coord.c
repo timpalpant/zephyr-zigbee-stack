@@ -34,6 +34,14 @@ int zzb_mlme_start_req(struct zzb_node *node)
 	return 0;
 }
 
+void zzb_mac_stop_parent(struct zzb_node *node)
+{
+	node->mac.parent.started = false;
+	node->mac.parent.assoc_permit = false;
+	zzb_mac_fpb_stop(node);
+	zzb_mac_indirect_flush(node);
+}
+
 void zzb_mlme_set_assoc_permit(struct zzb_node *node, bool permit)
 {
 	node->mac.parent.assoc_permit = permit;

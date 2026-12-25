@@ -28,6 +28,7 @@ struct zzb_node {
 	zzb_zcl_cmd_cb_t zcl_cmd_cb;
 	zzb_zcl_ota_cb_t ota_cb;
 	bool sleepy;
+	bool router;
 	struct zzb_radio_port port;
 	struct zzb_mac mac;
 	struct zzb_nwk nwk;

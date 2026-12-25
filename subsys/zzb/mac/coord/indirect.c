@@ -81,6 +81,18 @@ static void expiry_handler(struct k_work *work)
 	rearm(node);
 }
 
+void zzb_mac_indirect_flush(struct zzb_node *node)
+{
+	sys_snode_t *head;
+
+	while ((head = sys_slist_get(&node->mac.parent.indirect)) != NULL) {
+		finish(node, CONTAINER_OF(head, struct net_buf, node),
+		       ZZB_MAC_STATUS_TRANSACTION_EXPIRED);
+	}
+
+	rearm(node);
+}
+
 void zzb_mac_indirect_init(struct zzb_node *node)
 {
 	sys_slist_init(&node->mac.parent.indirect);
@@ -164,6 +176,11 @@ void zzb_mac_indirect_send(struct zzb_node *node, const struct zzb_mac_addr *src
 void zzb_mac_indirect_done(struct zzb_node *node, struct net_buf *buf, enum zzb_mac_status status)
 {
 	const struct zzb_mac_addr dst = zzb_frame_meta(buf)->dst;
+
+	if (status != ZZB_MAC_STATUS_SUCCESS && !node->mac.parent.started) {
+		finish(node, buf, ZZB_MAC_STATUS_TRANSACTION_EXPIRED);
+		return;
+	}
 
 	/* The frame waits for the next data request (802.15.4 5.1.6.4.3) */
 	if (status != ZZB_MAC_STATUS_SUCCESS) {

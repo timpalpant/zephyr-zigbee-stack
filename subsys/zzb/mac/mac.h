@@ -106,6 +106,12 @@ uint64_t zzb_mlme_get_coord_ext_addr(const struct zzb_node *node);
  */
 int zzb_mlme_start_req(struct zzb_node *node);
 
+/*
+ * Ends the parent side, for a node that leaves its network: association permit is cleared, the
+ * children are removed, and the frames in the indirect queue end with TRANSACTION_EXPIRED.
+ */
+void zzb_mac_stop_parent(struct zzb_node *node);
+
 /* MLME-SET of macAssociationPermit and macBeaconPayload, at most ZZB_MAC_BEACON_PAYLOAD_MAX bytes */
 void zzb_mlme_set_assoc_permit(struct zzb_node *node, bool permit);
 void zzb_mlme_set_beacon_payload(struct zzb_node *node, const uint8_t *payload, size_t len);

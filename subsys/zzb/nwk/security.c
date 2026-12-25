@@ -131,6 +131,11 @@ int zzb_nwk_unsecure(struct zzb_node *node, struct net_buf *buf, size_t hdr_len)
 		nb->ext_addr = aux.src_addr;
 	}
 
+	/* R22 4.3.1.2 step 8 */
+	if (nb->relationship == ZZB_NWK_REL_UNAUTH_CHILD) {
+		nb->relationship = ZZB_NWK_REL_CHILD;
+	}
+
 	if (slot == nib->newest_key && slot != nib->active_key) {
 		nib->active_key = slot;
 		zzb_nwk_save(node);

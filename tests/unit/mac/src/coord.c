@@ -6,6 +6,7 @@
 
 #include "common/node.h"
 #include "fakes.h"
+#include "mac/coord/coord.h"
 #include "mac/frame.h"
 #include "mac/mac.h"
 
@@ -350,6 +351,53 @@ ZTEST(zzb_mac_coord, test_radio_without_a_frame_pending_table)
 	zassert_equal(sent_count, 2);
 	check_sent(0, data, sizeof(data));
 	check_sent(1, empty_data, sizeof(empty_data));
+}
+
+/* A router that leaves its network */
+ZTEST(zzb_mac_coord, test_stop_ends_the_parent_side)
+{
+	zzb_mlme_set_assoc_permit(node, true);
+	zassert_ok(zzb_mac_add_child(node, CHILD_SHORT));
+	zassert_ok(send_indirect(CHILD_SHORT, 1));
+	zassert_ok(zzb_mlme_assoc_rsp(node, CHILD_EUI64, CHILD_SHORT, ZZB_MAC_STATUS_SUCCESS));
+
+	zzb_mac_stop_parent(node);
+	zassert_equal(zzb_mcps_data_conf_fake.call_count, 1);
+	zassert_equal(zzb_mcps_data_conf_fake.arg1_val, 1);
+	zassert_equal(zzb_mcps_data_conf_fake.arg2_val, ZZB_MAC_STATUS_TRANSACTION_EXPIRED);
+	zassert_equal(zzb_mlme_comm_status_ind_fake.call_count, 1);
+	zassert_equal(radio.idle_count, 0);
+
+	receive(beacon_req, sizeof(beacon_req));
+	receive(assoc_req, sizeof(assoc_req));
+	receive_pending(child_poll, sizeof(child_poll));
+	zassert_equal(sent_count, 0);
+	zassert_equal(zzb_mlme_assoc_ind_fake.call_count, 0);
+
+	zassert_ok(zzb_mlme_start_req(node));
+	receive(assoc_req, sizeof(assoc_req));
+	zassert_equal(zzb_mlme_assoc_ind_fake.call_count, 0, "association is still permitted");
+}
+
+/* The frame in the radio when the node stops does not return to the queue */
+ZTEST(zzb_mac_coord, test_stop_while_a_frame_is_in_flight)
+{
+	const struct zzb_mac_addr child = {
+		.mode = ZZB_MAC_ADDR_SHORT,
+		.pan_id = PAN_ID,
+		.short_addr = CHILD_SHORT,
+	};
+
+	zassert_ok(send_indirect(CHILD_SHORT, 1));
+	parent.lost = 1;
+	zzb_mac_indirect_send(node, &child, true);
+	zzb_mac_stop_parent(node);
+	zassert_equal(zzb_mcps_data_conf_fake.call_count, 0);
+	run_stack();
+
+	zassert_equal(sent_count, 1);
+	zassert_equal(zzb_mcps_data_conf_fake.call_count, 1);
+	zassert_equal(zzb_mcps_data_conf_fake.arg2_val, ZZB_MAC_STATUS_TRANSACTION_EXPIRED);
 }
 
 static void before(void *fixture)

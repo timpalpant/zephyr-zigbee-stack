@@ -94,6 +94,10 @@ void zzb_nwk_ed_timeout_init(struct zzb_node *node)
 
 void zzb_nwk_ed_timeout_start(struct zzb_node *node)
 {
+	if (node->router) {
+		return;
+	}
+
 	node->nwk.ed_timeout_due = true;
 	arm(node, K_NO_WAIT);
 }

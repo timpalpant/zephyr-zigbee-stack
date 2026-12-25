@@ -18,19 +18,33 @@ static int configure(struct zzb_node *node, enum ieee802154_config_type type,
 	return api->configure(node->port.dev, type, config);
 }
 
+static void clear_table(struct zzb_node *node)
+{
+	const struct ieee802154_config clear = {
+		.ack_fpb = {.addr = NULL, .extended = false, .enabled = false},
+	};
+
+	if (node->mac.parent.fpb) {
+		configure(node, IEEE802154_CONFIG_ACK_FPB, &clear);
+	}
+}
+
 void zzb_mac_fpb_start(struct zzb_node *node)
 {
 	const struct ieee802154_config mode = {
 		.auto_ack_fpb = {.enabled = true, .mode = IEEE802154_FPB_ADDR_MATCH_ZIGBEE},
 	};
-	const struct ieee802154_config clear = {
-		.ack_fpb = {.addr = NULL, .extended = false, .enabled = false},
-	};
-
 	node->mac.parent.fpb = configure(node, IEEE802154_CONFIG_AUTO_ACK_FPB, &mode) == 0;
-	if (node->mac.parent.fpb) {
-		configure(node, IEEE802154_CONFIG_ACK_FPB, &clear);
+	clear_table(node);
+}
+
+void zzb_mac_fpb_stop(struct zzb_node *node)
+{
+	ARRAY_FOR_EACH_PTR(node->mac.parent.children, child) {
+		*child = FREE_CHILD;
 	}
+
+	clear_table(node);
 }
 
 static uint16_t *find_child(struct zzb_node *node, uint16_t short_addr)

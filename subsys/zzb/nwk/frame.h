@@ -11,6 +11,9 @@
 /* nwkcProtocolVersion */
 #define ZZB_NWK_PROTOCOL_VERSION 2
 
+/* Stack Profile of Zigbee PRO */
+#define ZZB_NWK_STACK_PROFILE_PRO 2
+
 /* nwkMaxSourceRoute */
 #define ZZB_NWK_MAX_RELAYS 12
 

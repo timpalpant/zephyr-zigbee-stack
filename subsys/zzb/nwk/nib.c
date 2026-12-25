@@ -7,6 +7,7 @@
 #include "common/node.h"
 #include "mac/mac.h"
 #include "nwk/nwk.h"
+#include "nwk/router/router.h"
 #include "storage/settings.h"
 
 #define NET_KEY        "nwk/net"
@@ -105,6 +106,10 @@ int zzb_nlme_set_channel(struct zzb_node *node, uint8_t channel, uint8_t update_
 	node->nwk.nib.channel = channel;
 	node->nwk.nib.update_id = update_id;
 	zzb_nwk_save(node);
+	if (IS_ENABLED(CONFIG_ZZB_ROUTER_CAPABLE) && node->nwk.started) {
+		zzb_nwk_beacon_update(node);
+	}
+
 	return 0;
 }
 

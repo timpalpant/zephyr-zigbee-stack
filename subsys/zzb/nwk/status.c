@@ -15,12 +15,15 @@ void zzb_nwk_parent_link_failure(struct zzb_node *node)
 				parent ? parent->short_addr : 0xffff);
 }
 
-/* On an end device every frame and poll goes to the parent */
+/*
+ * On an end device every frame and poll goes to the parent. A router does not depend on its
+ * parent, and its frames also go to children.
+ */
 void zzb_nwk_parent_tx_status(struct zzb_node *node, enum zzb_mac_status status)
 {
 	struct zzb_nwk *nwk = &node->nwk;
 
-	if (nwk->op != ZZB_NWK_OP_NONE || zzb_nwk_neighbor_parent(node) == NULL) {
+	if (node->router || nwk->op != ZZB_NWK_OP_NONE || zzb_nwk_neighbor_parent(node) == NULL) {
 		return;
 	}
 

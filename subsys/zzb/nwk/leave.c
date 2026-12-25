@@ -6,6 +6,7 @@
 #include "common/node.h"
 #include "nwk/frame.h"
 #include "nwk/nwk.h"
+#include "nwk/router/router.h"
 
 void zzb_nwk_reset(struct zzb_node *node)
 {
@@ -31,6 +32,10 @@ void zzb_nwk_reset(struct zzb_node *node)
 	nwk->key_pending = false;
 	nwk->parent_failures = 0;
 	zzb_nwk_delete(node);
+	/* Last, since the confirms of queued frames can send new ones */
+	if (IS_ENABLED(CONFIG_ZZB_ROUTER_CAPABLE) && nwk->started) {
+		zzb_nwk_router_stop(node);
+	}
 }
 
 int zzb_nlme_reset_req(struct zzb_node *node)
@@ -137,7 +142,12 @@ static void neighbor_left(struct zzb_node *node, struct zzb_nwk_neighbor *nb, bo
 	uint16_t short_addr = nb->short_addr;
 	uint64_t ext_addr = nb->ext_addr;
 
-	zzb_nwk_neighbor_remove(nb);
+	if (IS_ENABLED(CONFIG_ZZB_ROUTER_CAPABLE) && zzb_nwk_is_child(nb)) {
+		zzb_nwk_child_remove(node, nb);
+	} else {
+		zzb_nwk_neighbor_remove(nb);
+	}
+
 	zzb_nlme_leave_ind(node, ext_addr, rejoin);
 	if (parent) {
 		zzb_nlme_nwk_status_ind(node, ZZB_NWK_CODE_PARENT_LINK_FAILURE, short_addr);

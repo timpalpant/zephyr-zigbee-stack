@@ -32,6 +32,16 @@ DECLARE_FAKE_VALUE_FUNC(int, zzb_mlme_poll_req, struct zzb_node *, const struct 
 DECLARE_FAKE_VALUE_FUNC(int, zzb_mlme_set_channel, struct zzb_node *, uint8_t);
 DECLARE_FAKE_VOID_FUNC(zzb_nlme_leave_conf, struct zzb_node *, uint8_t);
 DECLARE_FAKE_VOID_FUNC(zzb_nlme_leave_ind, struct zzb_node *, uint64_t, bool);
+DECLARE_FAKE_VALUE_FUNC(int, zzb_mlme_start_req, struct zzb_node *);
+DECLARE_FAKE_VOID_FUNC(zzb_mlme_set_assoc_permit, struct zzb_node *, bool);
+DECLARE_FAKE_VOID_FUNC(zzb_mlme_set_beacon_payload, struct zzb_node *, const uint8_t *, size_t);
+DECLARE_FAKE_VALUE_FUNC(int, zzb_mlme_assoc_rsp, struct zzb_node *, uint64_t, uint16_t,
+			     enum zzb_mac_status);
+DECLARE_FAKE_VALUE_FUNC(int, zzb_mac_add_child, struct zzb_node *, uint16_t);
+DECLARE_FAKE_VOID_FUNC(zzb_mac_remove_child, struct zzb_node *, uint16_t);
+DECLARE_FAKE_VOID_FUNC(zzb_mac_stop_parent, struct zzb_node *);
+DECLARE_FAKE_VOID_FUNC(zzb_nlme_join_ind, struct zzb_node *, uint16_t, uint64_t, uint8_t,
+		       enum zzb_nwk_join_method, bool);
 
 /* Copy of a frame passed to MCPS-DATA.request or NLDE-DATA.indication */
 struct frame_copy {

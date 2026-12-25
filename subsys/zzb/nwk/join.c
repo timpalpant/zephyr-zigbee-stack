@@ -9,8 +9,7 @@
 #include "mac/mac.h"
 #include "nwk/frame.h"
 #include "nwk/nwk.h"
-
-#define STACK_PROFILE_PRO 2
+#include "nwk/router/router.h"
 
 void zzb_nwk_start_scan(struct zzb_node *node)
 {
@@ -118,7 +117,7 @@ void zzb_mlme_beacon_notify_ind(struct zzb_node *node, struct net_buf *buf, uint
 	int len = zzb_nwk_beacon_parse(buf->data, buf->len, &beacon);
 
 	net_buf_unref(buf);
-	if (len < 0 || beacon.stack_profile != STACK_PROFILE_PRO ||
+	if (len < 0 || beacon.stack_profile != ZZB_NWK_STACK_PROFILE_PRO ||
 	    beacon.protocol_version != ZZB_NWK_PROTOCOL_VERSION ||
 	    meta.src.mode != ZZB_MAC_ADDR_SHORT) {
 		return;
@@ -159,19 +158,22 @@ void zzb_mlme_scan_conf(struct zzb_node *node, enum zzb_mac_status status)
 	zzb_nlme_network_discovery_conf(node, status, nwk->networks, nwk->network_count);
 }
 
-static bool suitable(const struct zzb_nwk *nwk, const struct zzb_nwk_neighbor *nb, bool rejoin)
+static bool suitable(const struct zzb_node *node, const struct zzb_nwk_neighbor *nb, bool rejoin)
 {
+	const struct zzb_nwk *nwk = &node->nwk;
+	bool capacity = node->router ? nb->beacon.router_capacity : nb->beacon.ed_capacity;
+
 	if (!nb->in_use || !nb->potential_parent || nb->beacon.ext_pan_id != nwk->join_ext_pan_id) {
 		return false;
 	}
 
 	if (!rejoin) {
-		return nb->beacon.ed_capacity && nb->permit_join;
+		return capacity && nb->permit_join;
 	}
 
 	/* A parent with a full table accepts the rejoin of a child it knows */
 	return (int8_t)(nb->beacon.update_id - nwk->nib.update_id) >= 0 &&
-	       (nb->beacon.ed_capacity || nb->relationship == ZZB_NWK_REL_PARENT);
+	       (capacity || nb->relationship == ZZB_NWK_REL_PARENT);
 }
 
 /* The highest LQI wins; link cost and depth are not used (doc/architecture.md, section 10) */
@@ -180,7 +182,7 @@ struct zzb_nwk_neighbor *zzb_nwk_select_parent(struct zzb_node *node, bool rejoi
 	struct zzb_nwk_neighbor *best = NULL;
 
 	ARRAY_FOR_EACH_PTR(node->nwk.neighbors, nb) {
-		if (suitable(&node->nwk, nb, rejoin) && (best == NULL || nb->lqi > best->lqi)) {
+		if (suitable(node, nb, rejoin) && (best == NULL || nb->lqi > best->lqi)) {
 			best = nb;
 		}
 	}
@@ -222,9 +224,8 @@ int zzb_nlme_join_req(struct zzb_node *node, uint64_t ext_pan_id, enum zzb_nwk_j
 		return -EINVAL;
 	}
 
-	/* Routers come with milestone 20 */
 	if ((method != ZZB_NWK_JOIN_ASSOC && method != ZZB_NWK_JOIN_REJOIN) ||
-	    (capability & ZZB_NWK_CAP_ROUTER)) {
+	    !!(capability & ZZB_NWK_CAP_ROUTER) != node->router) {
 		return -ENOTSUP;
 	}
 
@@ -268,7 +269,7 @@ void zzb_nwk_become_child(struct zzb_node *node, struct zzb_nwk_neighbor *parent
 	struct zzb_nib *nib = &node->nwk.nib;
 
 	ARRAY_FOR_EACH_PTR(node->nwk.neighbors, nb) {
-		if (nb != parent) {
+		if (nb != parent && !zzb_nwk_is_child(nb)) {
 			zzb_nwk_neighbor_remove(nb);
 		}
 	}
@@ -279,6 +280,9 @@ void zzb_nwk_become_child(struct zzb_node *node, struct zzb_nwk_neighbor *parent
 	nib->update_id = parent->beacon.update_id;
 	nib->channel = parent->channel;
 	zzb_nwk_poll_start(node);
+	if (IS_ENABLED(CONFIG_ZZB_ROUTER_CAPABLE) && node->nwk.started) {
+		zzb_nwk_beacon_update(node);
+	}
 }
 
 void zzb_mlme_assoc_conf(struct zzb_node *node, uint16_t short_addr, enum zzb_mac_status status)

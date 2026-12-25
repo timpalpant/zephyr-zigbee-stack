@@ -38,23 +38,40 @@ enum net_verdict ieee802154_handle_ack(struct net_if *iface, struct net_pkt *pkt
 	return NET_OK;
 }
 
-/* Waits a random number of unit backoff periods, 0 to 2^be - 1 */
+/* Waits a random number of unit backoff periods, 0 to 2^be - 1, rounded up to ticks */
 static void backoff(uint8_t be)
 {
-	k_busy_wait((sys_rand32_get() & BIT_MASK(be)) * UNIT_BACKOFF_US);
+	k_sleep(K_USEC((sys_rand32_get() & BIT_MASK(be)) * UNIT_BACKOFF_US));
+}
+
+/* One CCA and, on a free channel, the frame. Returns -EBUSY on a busy channel. */
+static int try_tx(struct zzb_radio_port *port, struct net_buf *buf)
+{
+	const struct ieee802154_radio_api *api = port->dev->api;
+	int err;
+
+	if (port->hw_csma) {
+		return api->tx(port->dev, IEEE802154_TX_MODE_CSMA_CA, &port->tx_pkt, buf);
+	}
+
+	err = api->cca(port->dev);
+	if (err) {
+		return err;
+	}
+
+	return api->tx(port->dev, IEEE802154_TX_MODE_DIRECT, &port->tx_pkt, buf);
 }
 
 /* Unslotted CSMA-CA (802.15.4 5.1.1.4) */
-static int csma_ca(const struct device *dev)
+static int csma_ca(struct zzb_radio_port *port, struct net_buf *buf)
 {
-	const struct ieee802154_radio_api *api = dev->api;
 	uint8_t be = MIN_BE;
 
 	for (int nb = 0; nb <= MAX_CSMA_BACKOFFS; nb++) {
 		int err;
 
 		backoff(be);
-		err = api->cca(dev);
+		err = try_tx(port, buf);
 		if (err != -EBUSY) {
 			return err;
 		}
@@ -67,26 +84,16 @@ static int csma_ca(const struct device *dev)
 
 static enum zzb_mac_status transmit(struct zzb_radio_port *port, struct net_buf *buf)
 {
-	const struct ieee802154_radio_api *api = port->dev->api;
-	enum ieee802154_tx_mode mode = IEEE802154_TX_MODE_CSMA_CA;
 	int err;
 
 	acked = false;
 	ack_pending = false;
 
-	if (port->hw_csma && IS_ENABLED(CONFIG_ZZB_RADIO_TX_BACKOFF)) {
-		backoff(MIN_BE);
+	if (port->hw_csma && !IS_ENABLED(CONFIG_ZZB_RADIO_TX_BACKOFF)) {
+		err = try_tx(port, buf);
+	} else {
+		err = csma_ca(port, buf);
 	}
-
-	if (!port->hw_csma) {
-		if (csma_ca(port->dev)) {
-			return ZZB_MAC_STATUS_CHANNEL_ACCESS_FAILURE;
-		}
-
-		mode = IEEE802154_TX_MODE_DIRECT;
-	}
-
-	err = api->tx(port->dev, mode, &port->tx_pkt, buf);
 
 	/* esp32 returns 0 also when the ACK is missing */
 	if (err == -ENOMSG || (err == 0 && ieee802154_is_ar_flag_set(buf) && !acked)) {

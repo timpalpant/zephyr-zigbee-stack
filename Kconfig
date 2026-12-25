@@ -48,13 +48,12 @@ config ZZB_MAC
 	  IEEE 802.15.4 MAC sublayer. Tests that fake the MAC turn it off.
 
 config ZZB_RADIO_TX_BACKOFF
-	bool "Random backoff before the CSMA-CA of the driver"
+	bool "Backoffs of CSMA-CA around the driver"
 	default y if IEEE802154_ESP32
 	help
-	  The radio port waits 0 to 7 unit backoff periods of 320 us before
-	  every tx() in IEEE802154_TX_MODE_CSMA_CA. The CSMA-CA of the esp32
-	  driver is one CCA without backoff, so without the wait a frame and
-	  its MAC retries all fail while another frame is on air.
+	  For a driver whose IEEE802154_TX_MODE_CSMA_CA is one CCA without
+	  backoff, such as esp32. The radio port waits a random backoff before
+	  every tx() and tries up to 5 times while tx() returns -EBUSY.
 
 config ZZB_NWK
 	bool "NWK layer"

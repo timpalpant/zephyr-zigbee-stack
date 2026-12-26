@@ -42,7 +42,8 @@ for log in $logs; do
 		bytes = ""
 		in_frame = 0
 	}
-	/<dbg> fake_radio: transmit:/ { flush(); in_frame = 1; next }
+	# "fake_radio: transmit:" up to Zephyr 4.4, "fake_radio.transmit:" from 4.5
+	/<dbg> fake_radio(: |\.)transmit:/ { flush(); in_frame = 1; next }
 	in_frame && /^ +[0-9a-f][0-9a-f] / {
 		line = $0
 		sub(/\|.*/, "", line)

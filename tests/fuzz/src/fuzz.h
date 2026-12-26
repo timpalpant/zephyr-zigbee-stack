@@ -20,9 +20,13 @@ extern const struct device *const fuzz_radio;
 #define FUZZ_RADIO_BUSY    BIT(1)
 #define FUZZ_RADIO_PENDING BIT(2)
 
+/* RSSI of the frames after a reset, in dBm */
+#define FUZZ_RADIO_RSSI (-60)
+
 /* Sets the behavior and drops the armed frames */
 void fuzz_radio_reset(void);
 void fuzz_radio_set(uint8_t behavior);
+void fuzz_radio_set_rssi(int8_t dbm);
 
 /* Passes a frame to the stack */
 void fuzz_radio_rx(const uint8_t *frame, size_t len);

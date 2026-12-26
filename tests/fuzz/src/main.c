@@ -3,7 +3,8 @@
 /*
  * libFuzzer target for the receive path. An input is a flags byte and a sequence of records:
  * operation, length and data. The records reach the stack as frames of the parent, which is also
- * the trust center, with valid security, so the fuzzer gets past the MIC checks.
+ * the trust center, or of another neighbor, with valid security, so the fuzzer gets past the MIC
+ * checks.
  */
 
 #include <string.h>
@@ -27,6 +28,7 @@
 #include "mac/frame.h"
 #include "nwk/frame.h"
 #include "nwk/nwk.h"
+#include "nwk/router/router.h"
 #include "sec/aux_hdr.h"
 #include "sec/ccm.h"
 #include "sec/hmac.h"
@@ -40,16 +42,19 @@
 #define PARENT_EUI64 0x00124b0000000001ULL
 #define CHILD_ADDR   0x1234
 #define CHILD_EUI64  0x00124b0000000002ULL
+/* Radius of the frames, enough for a router to relay them */
+#define RADIUS       5
 
 /* Flags of the input */
 #define INPUT_OFF_NETWORK BIT(0)
 #define INPUT_SLEEPY      BIT(1)
+#define INPUT_ROUTER      BIT(2)
 
 /* The operation byte: operation in bits 0 to 3, modifiers above */
 #define OP_MASK      0x0f
 /* The frame waits for the next transmission of the node */
 #define OP_ARM       BIT(4)
-/* The NWK destination is 0xfffd */
+/* The NWK destination is 0xfffd, or 0xfffc on a router */
 #define OP_BROADCAST BIT(5)
 /* No NWK security */
 #define OP_PLAIN     BIT(6)
@@ -73,7 +78,7 @@ enum op {
 	OP_ZCL,
 	/* Time to wait: a 16-bit number of 10 ms */
 	OP_WAIT,
-	/* Behavior of the radio */
+	/* Behavior of the radio, and RSSI of the next frames */
 	OP_RADIO,
 	/* A call of the application */
 	OP_CALL,
@@ -83,7 +88,31 @@ enum op {
 	 * change
 	 */
 	OP_ATTR,
+	/* The device that sends the next frames: index in senders, or a router without an entry */
+	OP_SENDER,
 };
+
+struct sender {
+	uint64_t ext_addr;
+	/* Used while the node has no neighbor entry for the sender */
+	uint16_t short_addr;
+	/* Capability Information of a child, 0 for the other devices */
+	uint8_t capability;
+	enum zzb_nwk_relationship relationship;
+};
+
+static const struct sender senders[] = {
+	{PARENT_EUI64, PARENT_ADDR, 0, ZZB_NWK_REL_PARENT},
+	{0x00124b0000000003ULL, 0x3333, 0, ZZB_NWK_REL_SIBLING},
+	{0x00124b0000000004ULL, 0x4444, ZZB_NWK_CAP_ALLOC_ADDR | ZZB_NWK_CAP_RX_ON_IDLE,
+	 ZZB_NWK_REL_CHILD},
+	{0x00124b0000000005ULL, 0x5555, ZZB_NWK_CAP_ALLOC_ADDR, ZZB_NWK_REL_CHILD},
+	{0x00124b0000000006ULL, 0x6666, ZZB_NWK_CAP_ALLOC_ADDR, ZZB_NWK_REL_UNAUTH_CHILD},
+};
+
+/* The routers without an entry have the number of the operation in their addresses */
+#define STRANGER_EUI64 0x00124b0000000100ULL
+#define STRANGER_ADDR  0x7700
 
 /* Longest frame an operation builds from the data of a record */
 #define DATA_MAX 80
@@ -105,6 +134,7 @@ static const uint8_t nwk_key[ZZB_SEC_KEY_LEN] = {
 #define GROUP 0x0001
 
 static struct zzb_node *node;
+static struct sender sender;
 static uint32_t nwk_fc;
 static uint32_t aps_fc;
 static uint8_t nwk_seq;
@@ -116,6 +146,13 @@ static volatile bool input_done;
 
 static K_SEM_DEFINE(input_sem, 0, 1);
 
+static uint16_t sender_addr(void)
+{
+	const struct zzb_nwk_neighbor *nb = zzb_nwk_neighbor_find_ext(node, sender.ext_addr);
+
+	return nb != NULL ? nb->short_addr : sender.short_addr;
+}
+
 static void send_mac(const uint8_t *payload, size_t len, uint8_t modifiers)
 {
 	const struct zzb_mac_hdr hdr = {
@@ -123,7 +160,7 @@ static void send_mac(const uint8_t *payload, size_t len, uint8_t modifiers)
 		.dst = {.mode = ZZB_MAC_ADDR_SHORT,
 			.pan_id = PAN_ID,
 			.short_addr = node->nwk.nib.short_addr},
-		.src = {.mode = ZZB_MAC_ADDR_SHORT, .pan_id = PAN_ID, .short_addr = PARENT_ADDR},
+		.src = {.mode = ZZB_MAC_ADDR_SHORT, .pan_id = PAN_ID, .short_addr = sender_addr()},
 	};
 	uint8_t frame[ZZB_BUF_SIZE];
 	size_t hdr_len = zzb_mac_hdr_write(&hdr, frame);
@@ -145,7 +182,7 @@ static void send_secured(const uint8_t *hdr, size_t hdr_len, const uint8_t *payl
 		.key_id = ZZB_SEC_KEY_NWK,
 		.ext_nonce = true,
 		.frame_counter = nwk_fc++,
-		.src_addr = PARENT_EUI64,
+		.src_addr = sender.ext_addr,
 	};
 	uint8_t frame[2 * ZZB_BUF_SIZE];
 	size_t n = hdr_len;
@@ -158,7 +195,7 @@ static void send_secured(const uint8_t *hdr, size_t hdr_len, const uint8_t *payl
 	n += len;
 	err = zzb_sec_key_get(nwk_key, &id);
 	__ASSERT_NO_MSG(err == 0);
-	err = zzb_sec_frame_encrypt(id, PARENT_EUI64, frame, hdr_len, n);
+	err = zzb_sec_frame_encrypt(id, sender.ext_addr, frame, hdr_len, n);
 	__ASSERT_NO_MSG(err == 0);
 	send_mac(frame, n + ZZB_SEC_MIC_LEN, modifiers);
 }
@@ -167,15 +204,16 @@ static void send_nwk(enum zzb_nwk_frame_type type, uint16_t flags, const uint8_t
 		     size_t len, uint8_t modifiers)
 {
 	bool secure = !(modifiers & OP_PLAIN);
+	uint16_t broadcast = node->router ? 0xfffc : 0xfffd;
 	const struct zzb_nwk_hdr hdr = {
 		.type = type,
 		.flags = flags | (secure ? ZZB_NWK_SECURITY : 0),
-		.dst = (modifiers & OP_BROADCAST) ? 0xfffd : node->nwk.nib.short_addr,
-		.src = PARENT_ADDR,
-		.radius = 1,
+		.dst = (modifiers & OP_BROADCAST) ? broadcast : node->nwk.nib.short_addr,
+		.src = sender_addr(),
+		.radius = RADIUS,
 		.seq = nwk_seq++,
 		.dst_ext = CHILD_EUI64,
-		.src_ext = PARENT_EUI64,
+		.src_ext = sender.ext_addr,
 	};
 	uint8_t frame[2 * ZZB_BUF_SIZE];
 	size_t hdr_len = zzb_nwk_hdr_write(&hdr, frame);
@@ -414,6 +452,20 @@ static void call(const uint8_t *data, size_t len)
 	}
 }
 
+static void set_sender(uint8_t i)
+{
+	if (i < ARRAY_SIZE(senders)) {
+		sender = senders[i];
+		return;
+	}
+
+	sender = (struct sender){
+		.ext_addr = STRANGER_EUI64 + i,
+		.short_addr = STRANGER_ADDR + i,
+		.relationship = ZZB_NWK_REL_NONE,
+	};
+}
+
 static void run_record(uint8_t op, const uint8_t *data, size_t len)
 {
 	switch (op & OP_MASK) {
@@ -454,9 +506,18 @@ static void run_record(uint8_t op, const uint8_t *data, size_t len)
 		if (len > 0) {
 			fuzz_radio_set(data[0]);
 		}
+
+		if (len > 1) {
+			fuzz_radio_set_rssi((int8_t)data[1]);
+		}
 		break;
 	case OP_CALL:
 		call(data, len);
+		break;
+	case OP_SENDER:
+		if (len > 0) {
+			set_sender(data[0]);
+		}
 		break;
 	default:
 		break;
@@ -476,6 +537,47 @@ static void run_input(const uint8_t *p, size_t len)
 	}
 }
 
+static void assume_link(struct zzb_nwk_neighbor *nb)
+{
+	zzb_nwk_link_rssi(nb, FUZZ_RADIO_RSSI);
+	zzb_nwk_link_assume(nb);
+}
+
+static void add_neighbor(const struct sender *s)
+{
+	struct zzb_nwk_neighbor *nb;
+
+	if (s->relationship == ZZB_NWK_REL_SIBLING) {
+		nb = zzb_nwk_neighbor_add(node, s->ext_addr, s->short_addr, s->relationship);
+		__ASSERT_NO_MSG(nb != NULL);
+		nb->device_type = ZZB_NWK_DEVICE_ROUTER;
+		nb->rx_on_when_idle = true;
+		assume_link(nb);
+		return;
+	}
+
+	nb = zzb_nwk_child_add(node, s->ext_addr, 0, s->capability);
+	__ASSERT_NO_MSG(nb != NULL);
+	nb->short_addr = s->short_addr;
+	nb->relationship = s->relationship;
+	zzb_nwk_child_alive(node, nb);
+}
+
+static void start_router(void)
+{
+	int err;
+
+	assume_link(zzb_nwk_neighbor_parent(node));
+	ARRAY_FOR_EACH_PTR(senders, s) {
+		if (s->relationship != ZZB_NWK_REL_PARENT) {
+			add_neighbor(s);
+		}
+	}
+
+	err = zzb_nlme_start_router_req(node);
+	__ASSERT_NO_MSG(err == 0);
+}
+
 static void join_handler(struct k_work *work)
 {
 	struct zzb_nwk_neighbor *parent;
@@ -484,11 +586,14 @@ static void join_handler(struct k_work *work)
 	/* Counters that a frame of the input repeats */
 	node->mac.dsn = 0;
 	node->nwk.nib.seq = 0;
+	node->nwk.rreq_id = 0;
 	node->aps.counter = 0;
 	node->zdo.tsn = 0;
 	node->zcl.tsn = 0;
 
-	node->sleepy = input[0] & INPUT_SLEEPY;
+	set_sender(0);
+	node->router = input[0] & INPUT_ROUTER;
+	node->sleepy = !node->router && (input[0] & INPUT_SLEEPY);
 	if (input[0] & INPUT_OFF_NETWORK) {
 		return;
 	}
@@ -509,6 +614,10 @@ static void join_handler(struct k_work *work)
 	err = zzb_apsme_add_group(node, GROUP, 1);
 	__ASSERT_NO_MSG(err == 0);
 	node->bdb.on_network = true;
+	if (node->router) {
+		start_router();
+	}
+
 	zzb_nwk_poll_start(node);
 }
 
@@ -560,6 +669,7 @@ static void settle(void)
 		}
 	}
 
+	__ASSERT_NO_MSG(!node->nwk.started);
 	check_buffers();
 }
 
@@ -605,6 +715,7 @@ int main(void)
 	int err = zzb_node_init(&cfg, &node);
 
 	__ASSERT(err == 0, "init %d", err);
+	fuzz_radio_reset();
 	IRQ_CONNECT(CONFIG_ZZB_FUZZ_IRQ, 0, input_isr, NULL, 0);
 	irq_enable(CONFIG_ZZB_FUZZ_IRQ);
 

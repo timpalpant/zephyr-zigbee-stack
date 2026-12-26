@@ -19,17 +19,24 @@ static struct {
 static size_t armed_first;
 static size_t armed_count;
 static uint8_t behavior;
+static int8_t rssi;
 
 void fuzz_radio_reset(void)
 {
 	armed_first = 0;
 	armed_count = 0;
 	behavior = 0;
+	rssi = FUZZ_RADIO_RSSI;
 }
 
 void fuzz_radio_set(uint8_t value)
 {
 	behavior = value;
+}
+
+void fuzz_radio_set_rssi(int8_t dbm)
+{
+	rssi = dbm;
 }
 
 static struct net_pkt *alloc_pkt(const uint8_t *data, size_t len)
@@ -38,6 +45,7 @@ static struct net_pkt *alloc_pkt(const uint8_t *data, size_t len)
 
 	__ASSERT_NO_MSG(pkt != NULL);
 	net_pkt_write(pkt, data, len);
+	net_pkt_set_ieee802154_rssi_dbm(pkt, rssi);
 	return pkt;
 }
 

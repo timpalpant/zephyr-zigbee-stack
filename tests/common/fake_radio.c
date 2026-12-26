@@ -27,17 +27,36 @@ struct fake_radio {
 };
 
 /* The receivers start on, since radio 0 of the scripted parent never calls start() */
+#define RADIO(i, _) [i] = {.eui64 = {0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77 + i}, .rx_on_when_idle = true}
+
 static struct fake_radio radios[FAKE_RADIO_COUNT] = {
-	{.eui64 = {0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77}, .rx_on_when_idle = true},
-	{.eui64 = {0, 0, 0, 0, 0, 0, 0, 2}, .rx_on_when_idle = true},
+	LISTIFY(FAKE_RADIO_COUNT, RADIO, (,)),
 };
 
 /* link_down[from][to] */
 static bool link_down[FAKE_RADIO_COUNT][FAKE_RADIO_COUNT];
+static int8_t rssi[FAKE_RADIO_COUNT][FAKE_RADIO_COUNT];
+
+#define DEFAULT_RSSI -60
+
+static int loss_percent;
+/* State of the generator of the losses, which every test starts with the same value */
+static uint32_t loss_state;
+#define LOSS_SEED 1
+
+/* The generator of C99 7.20.2.2 */
+static bool lost(void)
+{
+	loss_state = loss_state * 1103515245 + 12345;
+	return loss_state / 65536 % 100 < loss_percent;
+}
 
 void fake_radio_reset(void)
 {
 	memset(link_down, 0, sizeof(link_down));
+	memset(rssi, DEFAULT_RSSI, sizeof(rssi));
+	loss_percent = 0;
+	loss_state = LOSS_SEED;
 	ARRAY_FOR_EACH_PTR(radios, radio) {
 		radio->rx_cb = NULL;
 		radio->ext_addr = 0;
@@ -51,6 +70,16 @@ void fake_radio_reset(void)
 void fake_radio_set_link(int from, int to, bool up)
 {
 	link_down[from][to] = !up;
+}
+
+void fake_radio_set_loss(int percent)
+{
+	loss_percent = percent;
+}
+
+void fake_radio_set_rssi(int from, int to, int8_t dbm)
+{
+	rssi[from][to] = dbm;
 }
 
 void fake_radio_set_rx_cb(int radio, fake_radio_rx_cb cb)
@@ -175,10 +204,11 @@ static struct net_pkt *alloc_pkt(struct fake_radio *radio, const uint8_t *data, 
 	return pkt;
 }
 
-static void deliver(struct fake_radio *radio, const uint8_t *frame, size_t len)
+static void deliver(struct fake_radio *radio, const uint8_t *frame, size_t len, int8_t dbm)
 {
 	struct net_pkt *pkt = alloc_pkt(radio, frame, len);
 
+	net_pkt_set_ieee802154_rssi_dbm(pkt, dbm);
 	if (net_recv_data(radio->iface, pkt) < 0) {
 		net_pkt_unref(pkt);
 	}
@@ -206,7 +236,7 @@ static bool transmit(int from, const uint8_t *frame, size_t len, bool *pending)
 	ARRAY_FOR_EACH(radios, to) {
 		if (to == from || link_down[from][to] || radios[to].rx_off ||
 		    radios[to].channel != radios[from].channel ||
-		    !accepts(&radios[to], frame, len)) {
+		    !accepts(&radios[to], frame, len) || lost()) {
 			continue;
 		}
 
@@ -216,7 +246,7 @@ static bool transmit(int from, const uint8_t *frame, size_t len, bool *pending)
 			continue;
 		}
 
-		deliver(&radios[to], frame, len);
+		deliver(&radios[to], frame, len, rssi[from][to]);
 	}
 
 	return received;
@@ -244,7 +274,7 @@ static int fake_tx(const struct device *dev, enum ieee802154_tx_mode mode, struc
 		return 0;
 	}
 
-	if (!received) {
+	if (!received || lost()) {
 		return -ENOMSG;
 	}
 
@@ -263,14 +293,16 @@ static DEVICE_API(ieee802154_radio, api) = {
 	.configure = configure,
 };
 
-NET_DEVICE_INIT(fake_radio_0, "fake_radio_0", NULL, NULL, &radios[0], NULL,
-		CONFIG_KERNEL_INIT_PRIORITY_DEFAULT, &api, CUSTOM_IEEE802154_L2,
-		NET_L2_GET_CTX_TYPE(CUSTOM_IEEE802154_L2), CONFIG_NET_L2_CUSTOM_IEEE802154_MTU);
-NET_DEVICE_INIT(fake_radio_1, "fake_radio_1", NULL, NULL, &radios[1], NULL,
-		CONFIG_KERNEL_INIT_PRIORITY_DEFAULT, &api, CUSTOM_IEEE802154_L2,
-		NET_L2_GET_CTX_TYPE(CUSTOM_IEEE802154_L2), CONFIG_NET_L2_CUSTOM_IEEE802154_MTU);
+#define DEVICE(i, _)                                                                               \
+	NET_DEVICE_INIT(fake_radio_##i, "fake_radio_" #i, NULL, NULL, &radios[i], NULL,            \
+			CONFIG_KERNEL_INIT_PRIORITY_DEFAULT, &api, CUSTOM_IEEE802154_L2,           \
+			NET_L2_GET_CTX_TYPE(CUSTOM_IEEE802154_L2),                                 \
+			CONFIG_NET_L2_CUSTOM_IEEE802154_MTU)
+
+LISTIFY(FAKE_RADIO_COUNT, DEVICE, (;));
+
+#define DEVICE_PTR(i, _) DEVICE_GET(fake_radio_##i)
 
 const struct device *const fake_radios[] = {
-	DEVICE_GET(fake_radio_0),
-	DEVICE_GET(fake_radio_1),
+	LISTIFY(FAKE_RADIO_COUNT, DEVICE_PTR, (,)),
 };

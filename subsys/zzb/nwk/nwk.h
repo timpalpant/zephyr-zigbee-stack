@@ -321,6 +321,8 @@ struct zzb_nwk {
 	/* Sends the link status */
 	struct k_work_delayable link_timer;
 	int64_t link_sent;
+	/* Uptime of the last link status of another router, or of the router start */
+	int64_t router_heard;
 	struct zzb_nwk_rebroadcast rebroadcasts[ZZB_NWK_REBROADCAST_COUNT];
 	struct k_work_delayable bcast_timer;
 	struct zzb_nwk_route routes[ZZB_NWK_ROUTER_TABLE(CONFIG_ZZB_NWK_ROUTE_COUNT)];

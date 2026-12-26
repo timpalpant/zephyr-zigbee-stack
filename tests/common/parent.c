@@ -69,6 +69,8 @@ static struct {
 	uint8_t nwk_seq;
 	uint8_t route_req_id;
 	uint32_t fc;
+	/* Sequence number of the network key */
+	uint8_t key_seq;
 	uint8_t aps_counter;
 	uint32_t aps_fc;
 	int withheld_acks;
@@ -233,6 +235,11 @@ static void send_assoc_rsp(void)
 	send_mac(&hdr, payload, zzb_mac_cmd_write(&cmd, payload));
 }
 
+static const uint8_t *network_key(void)
+{
+	return parent.key_seq == 1 ? nwk_key_1 : nwk_key;
+}
+
 /* Sends payload to dst through the child, secured when flags has ZZB_NWK_SECURITY */
 static void send_nwk(enum zzb_nwk_frame_type type, uint16_t flags, uint16_t dst,
 		     const uint8_t *payload, size_t payload_len)
@@ -258,6 +265,7 @@ static void send_nwk(enum zzb_nwk_frame_type type, uint16_t flags, uint16_t dst,
 		.ext_nonce = true,
 		.frame_counter = parent.fc++,
 		.src_addr = parent.eui64,
+		.key_seq = parent.key_seq,
 	};
 	bool secure = flags & ZZB_NWK_SECURITY;
 	uint8_t frame[ZZB_BUF_SIZE];
@@ -272,7 +280,7 @@ static void send_nwk(enum zzb_nwk_frame_type type, uint16_t flags, uint16_t dst,
 	memcpy(frame + len, payload, payload_len);
 	len += payload_len;
 	if (secure) {
-		zassert_ok(zzb_sec_key_get(nwk_key, &id));
+		zassert_ok(zzb_sec_key_get(network_key(), &id));
 		zassert_ok(zzb_sec_frame_encrypt(id, parent.eui64, frame, hdr_len, len));
 		len += ZZB_SEC_MIC_LEN;
 	}
@@ -397,7 +405,7 @@ static struct zzb_aps_cmd nwk_key_cmd(const uint8_t *key, uint8_t seq, uint64_t 
 /* R22 4.6.3.7.1: the network key for device in a Tunnel command to the router that has reported it */
 static void tunnel_network_key(const struct device_entry *device)
 {
-	const struct zzb_aps_cmd key = nwk_key_cmd(nwk_key, 0, device->eui64);
+	const struct zzb_aps_cmd key = nwk_key_cmd(network_key(), parent.key_seq, device->eui64);
 	const struct zzb_aps_hdr hdr = {
 		.type = ZZB_APS_FRAME_CMD,
 		.counter = parent.aps_counter++,
@@ -796,6 +804,10 @@ static void rx_nwk(uint8_t *frame, size_t len)
 	zassert_true(hdr_len > 0);
 	if (hdr.flags & ZZB_NWK_SECURITY) {
 		off += zzb_sec_aux_hdr_parse(frame + hdr_len, len - hdr_len, &aux);
+		if (aux.key_seq < parent.key_seq) {
+			return;
+		}
+
 		zassert_ok(zzb_sec_key_get(aux.key_seq == 1 ? nwk_key_1 : nwk_key, &id));
 		zassert_ok(zzb_sec_frame_decrypt(id, aux.src_addr, frame, hdr_len, len));
 		len -= ZZB_SEC_MIC_LEN;
@@ -897,6 +909,7 @@ void parent_start(uint16_t short_addr, uint64_t eui64, uint16_t child_addr, uint
 	parent.peer = child;
 	parent.parent_info = parent_info;
 	parent.assoc_pending = false;
+	parent.key_seq = 0;
 	parent.withheld_acks = 0;
 	parent.stack_revision = 22;
 	parent.key_after_join = false;
@@ -946,7 +959,8 @@ void parent_send_leave_request(bool rejoin)
 /* R22 4.6.3.2.3: the network key under the key-transport key, without NWK security */
 static void send_network_key(void)
 {
-	const struct zzb_aps_cmd cmd = nwk_key_cmd(nwk_key, 0, child->eui64);
+	const struct zzb_aps_cmd cmd =
+		nwk_key_cmd(network_key(), parent.key_seq, child->eui64);
 
 	send_aps_cmd(&cmd, child->link_key, ZZB_SEC_KEY_TRANSPORT, child->addr, false);
 }
@@ -1074,6 +1088,11 @@ void parent_send_nwk_key_update(void)
 	struct k_work work;
 
 	zzb_call_sync(&work, nwk_key_update_handler);
+}
+
+void parent_change_nwk_key(void)
+{
+	parent.key_seq = 1;
 }
 
 void parent_set_link_key(const uint8_t *key)

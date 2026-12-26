@@ -21,6 +21,9 @@
 /* nwkRouterAgeLimit periods may pass without a link status */
 #define EXPIRY_MS (4 * PERIOD_MS)
 
+/* A router that hears no other router for this time may have missed a change of its network */
+#define ISOLATED_MS (5 * 60 * MSEC_PER_SEC)
+
 /* The first link status, and the next one after a neighbor asks for it */
 #define SOON_MS     1000
 #define SOON_GAP_MS 3000
@@ -183,6 +186,10 @@ static void timer_handler(struct k_work *work)
 		addr = send_frame(node, addr, flags);
 		flags = 0;
 	} while (addr != ALL_ROUTERS);
+
+	if (k_uptime_get() - node->nwk.router_heard >= ISOLATED_MS) {
+		zzb_nwk_parent_link_failure(node);
+	}
 }
 
 void zzb_nwk_link_init(struct zzb_node *node)
@@ -192,6 +199,7 @@ void zzb_nwk_link_init(struct zzb_node *node)
 
 void zzb_nwk_link_start(struct zzb_node *node)
 {
+	node->nwk.router_heard = k_uptime_get();
 	schedule(node, sys_rand32_get() % SOON_MS);
 }
 
@@ -304,6 +312,7 @@ void zzb_nwk_link_status_rx(struct zzb_node *node, const struct zzb_nwk_hdr *hdr
 		return;
 	}
 
+	node->nwk.router_heard = k_uptime_get();
 	nb = zzb_nwk_neighbor_find_ext(node, hdr->src_ext);
 	if (nb == NULL && node->nwk.stranger.in_use &&
 	    node->nwk.stranger.ext_addr == hdr->src_ext) {

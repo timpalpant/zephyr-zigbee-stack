@@ -32,7 +32,10 @@ enum zzb_bdb_event {
 	ZZB_BDB_EVENT_INIT,
 	/** The network steering of zzb_bdb_steering(). */
 	ZZB_BDB_EVENT_STEERING,
-	/** A rejoin after the loss of the parent, an address conflict or a leave with rejoin. */
+	/**
+	 * A rejoin after the loss of the parent, an address conflict or a leave with rejoin, or of
+	 * a router that has heard no other router for 5 minutes.
+	 */
 	ZZB_BDB_EVENT_REJOIN,
 	/** The node has left its network and is reset. */
 	ZZB_BDB_EVENT_LEFT,

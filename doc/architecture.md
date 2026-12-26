@@ -381,7 +381,7 @@ While the node has a parent and no NLME procedure runs, NO_ACK in MCPS-DATA.conf
 - `zzb_nwk_unsecure()` on a router verifies a frame whose sender has no neighbor entry and records the sender in `nwk.stranger` with its frame counter. Such a sender can only rejoin; its other frames are dropped.
 - A sender without an entry that sends with the end device initiator bit, or a device without an entry whose data request finds no frame, was a child that the router has forgotten. It gets a leave command with request and rejoin. MLME-POLL.indication (`zzb_mlme_poll_ind()`) reports the data requests; the leave is sent directly, because the ACK of the data request had frame pending and the device listens.
 - Frames to a child whose capability has receiver on when idle 0 get `ZZB_FRAME_INDIRECT`.
-- A router sends no End Device Timeout Request and no keepalive, and does not report parent link failure, since its other neighbors also connect it to the network. It accepts frames with the end device initiator bit. A join or rejoin of a router needs router capacity in the beacon, and the router keeps its children.
+- A router sends no End Device Timeout Request and no keepalive, and does not count failed transmissions to its parent, since its other neighbors also connect it to the network. It reports parent link failure when it hears no other router (Link status). It accepts frames with the end device initiator bit. A join or rejoin of a router needs router capacity in the beacon, and the router keeps its children.
 - Aging: a child has the device timeout of its End Device Timeout Request, or nwkEndDeviceTimeoutDefault (256 minutes) without one. Every data request and every frame of the child starts it again, so a child that does not know the End Device Timeout does not age while it sends. At its end the entry is removed without an indication, since the child can be on another parent. The request is answered with nwkParentInformation 3 (both keepalive methods), or with INCORRECT_VALUE for a timeout above 14 or a configuration other than 0. A child that is a router does not age.
 - An unauthenticated child has 60 s to send a frame with the network key; its data requests do not extend them. R22 leaves the time open. Without the limit, devices that never get the key could fill the child table.
 - `zzb_nlme_remove_child_req(node, ext_addr, rejoin)` is NLME-LEAVE.request for a child: it sends a leave command with request. `zzb_nlme_child_leave_ind(node, short_addr, ext_addr, rejoin)` follows when the child announces its leave, or after 10 s, longer than macTransactionPersistenceTime, when it does not. An unauthenticated child is removed at once without a command, since it cannot decrypt one (R22 3.6.1.10.2).
@@ -426,6 +426,7 @@ While the node has a parent and no NLME procedure runs, NO_ACK in MCPS-DATA.conf
 - A link status that has not been repeated for 4 periods is too old (nwkRouterAgeLimit is 3). A router child then becomes a sibling, which frees its place in the child table.
 - A router that sends a link status and has no entry becomes a sibling. At most `CONFIG_ZZB_NEIGHBOR_COUNT` - `CONFIG_ZZB_CHILD_COUNT` entries are not children. With all of them in use, the new neighbor replaces the neighbor with an old link status, or the one with the highest cost if that is higher by 2 or more. The parent is not replaced.
 - A link has failed after 2 transmissions in a row without an ACK, each with its MAC retries. The next transmission with an ACK or a link status that lists the node restores it.
+- A router that has received no link status of another router for 5 minutes since its start or the last one reports parent link failure with NLME-NWK-STATUS.indication, and BDB searches for the network (section 13). Only frames that the network key decrypts count, so this covers a changed channel and a changed network key.
 
 ## 11. APS
 
@@ -723,6 +724,8 @@ int zzb_bdb_finding_binding_initiator(struct zzb_node *node, uint8_t ep, uint16_
 
 - `zzb_bdb_start()` reports INIT with NOT_ON_A_NETWORK on a node off a network. An end device on a network runs the rejoin series with event INIT (BDB 7.1).
 - A router on a network does not rejoin (BDB 7.1 step 3). It starts with the NWK state of the settings through `zzb_nlme_start_router_req()`, starts Parent_annce with `zzb_zdo_parent_annce_start()` (section 12) and reports INIT with SUCCESS. When NWK refuses the start, the rejoin series follows.
+- BDB 7.1 recommends that a router checks whether its network has moved. The router serves its children from the start and runs the rejoin series when it has heard no other router for 5 minutes (section 10). A failed step returns to the channel, the PAN ID and the address of the network, so the children stay while the trust center is offline. They get no answer during a series, which takes about 5 s. When the network returns, the first step of the next series succeeds, up to 15 min later; the router carries traffic before that.
+- Routers that missed the same change and hear each other do not search.
 - After every join and rejoin with the network key a router calls `zzb_nlme_start_router_req()` before Device_annce.
 - The rejoin series uses the extended PAN ID of the network:
   1. secure rejoin with channels 0 and duration 0 (BDB 7.1 step 4);
@@ -731,7 +734,7 @@ int zzb_bdb_finding_binding_initiator(struct zzb_node *node, uint8_t ep, uint16_
 - A synchronous error other than `-EBUSY` or a confirm other than SUCCESS passes to the next step. A success sends Device_annce (BDB 7.1 step 5), after a trust center rejoin when the key has arrived, and reports the event with SUCCESS.
 - After step 3 fails, the series repeats after 30 s. The pause doubles up to 15 min and returns to 30 s after a success. A network key that arrives during the pause after a trust center rejoin is a success, since NWK stayed with the parent with the key pending.
 - On a node on a network, with no BDB procedure running, the series with event REJOIN starts at:
-  - NLME-NWK-STATUS.indication with parent link failure;
+  - NLME-NWK-STATUS.indication with parent link failure, on a router when it hears no other router;
   - NLME-NWK-STATUS.indication with address conflict for the address of the node; an end device rejoins to get a new address (R22 3.6.1.9.3);
   - a leave with rejoin.
 - NLME-NWK-STATUS.indication with network address update for the address of the node sends Device_annce (R22 3.6.1.9.2).

@@ -257,6 +257,73 @@ ZTEST(zzb_router, test_child_leaves)
 	zassert_is_null(child_entry(ROUTER, SENSOR));
 }
 
+/* The router is off while the network changes, then searches for it (BDB 7.1) */
+static void restart_after_change(void)
+{
+	reboot(ROUTER);
+	set_link(0, RADIO(ROUTER), true);
+	k_sleep(K_MINUTES(4));
+	check_event(ROUTER, ZZB_BDB_EVENT_INIT);
+	k_sleep(K_MINUTES(2));
+	check_event(ROUTER, ZZB_BDB_EVENT_REJOIN);
+	zassert_true(nodes[ROUTER]->nwk.started);
+	check_read(ROUTER);
+}
+
+ZTEST(zzb_router, test_router_finds_another_channel)
+{
+	set_link(0, RADIO(ROUTER), false);
+	parent_set_channel(CHANNEL + 5);
+	restart_after_change();
+	zassert_equal(parent_log.rejoin_reqs, 1);
+	zassert_equal(nodes[ROUTER]->nwk.nib.channel, CHANNEL + 5);
+
+	/* The new channel is stored */
+	reboot(ROUTER);
+	k_sleep(K_SECONDS(1));
+	check_read(ROUTER);
+}
+
+ZTEST(zzb_router, test_router_gets_a_changed_network_key)
+{
+	set_link(0, RADIO(ROUTER), false);
+	parent_change_nwk_key();
+	restart_after_change();
+	zassert_equal(parent_log.nwk_key_seq, 1);
+
+	reboot(ROUTER);
+	k_sleep(K_SECONDS(1));
+	check_read(ROUTER);
+}
+
+/* The searches during an outage of the trust center leave the router and its child as they are */
+ZTEST(zzb_router, test_trust_center_offline)
+{
+	uint16_t addr;
+
+	join_through_router(SENSOR);
+	addr = nodes[SENSOR]->nwk.nib.short_addr;
+	set_link(0, RADIO(ROUTER), false);
+	k_sleep(K_MINUTES(60));
+	zassert_equal(events[ROUTER].count, 1);
+	zassert_equal(events[ROUTER].event, ZZB_BDB_EVENT_REJOIN);
+	zassert_equal(events[ROUTER].status, ZZB_BDB_NO_NETWORK);
+	events[ROUTER].count = 0;
+	zassert_true(nodes[ROUTER]->nwk.started);
+	zassert_equal(nodes[ROUTER]->nwk.nib.channel, CHANNEL);
+	zassert_not_null(child_entry(ROUTER, SENSOR));
+	zassert_equal(nodes[SENSOR]->nwk.nib.short_addr, addr);
+	zassert_equal(events[SENSOR].count, 0);
+
+	set_link(0, RADIO(ROUTER), true);
+	k_sleep(K_SECONDS(20));
+	check_read(SENSOR);
+	k_sleep(K_MINUTES(15));
+	check_event(ROUTER, ZZB_BDB_EVENT_REJOIN);
+	check_read(ROUTER);
+	check_read(SENSOR);
+}
+
 static void *setup(void)
 {
 	fake_radio_reset();

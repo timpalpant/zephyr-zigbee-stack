@@ -240,6 +240,33 @@ ZTEST(zzb_nwk_link_status, test_neighbor_expires)
 	zassert_equal(parse_link_status(0, entries, &flags), 0);
 }
 
+static int drop_frame(struct zzb_node *node, struct net_buf *buf)
+{
+	net_buf_unref(buf);
+	return 0;
+}
+
+/* Without a link status of another router for 5 minutes the router reports a parent link failure */
+ZTEST(zzb_nwk_link_status, test_isolated_router)
+{
+	start();
+	zzb_mcps_data_req_fake.custom_fake = drop_frame;
+	k_sleep(K_SECONDS(280));
+	zassert_equal(zzb_nlme_nwk_status_ind_fake.call_count, 0);
+	hear(NEIGHBOR_EUI64, 0x4000, 1);
+	k_sleep(K_SECONDS(290));
+	zassert_equal(zzb_nlme_nwk_status_ind_fake.call_count, 0);
+	k_sleep(K_SECONDS(2 * PERIOD_S));
+	zassert_true(zzb_nlme_nwk_status_ind_fake.call_count > 0);
+	zassert_equal(zzb_nlme_nwk_status_ind_fake.arg1_val, ZZB_NWK_CODE_PARENT_LINK_FAILURE);
+
+	reset_fakes();
+	zzb_mcps_data_req_fake.custom_fake = drop_frame;
+	hear(NEIGHBOR_EUI64, 0x4000, 1);
+	k_sleep(K_SECONDS(290));
+	zassert_equal(zzb_nlme_nwk_status_ind_fake.call_count, 0);
+}
+
 /* A router child without link status stays a neighbor, and its place is free for another child */
 ZTEST(zzb_nwk_link_status, test_router_child_expires)
 {

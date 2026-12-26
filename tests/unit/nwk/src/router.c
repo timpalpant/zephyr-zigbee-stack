@@ -287,6 +287,8 @@ ZTEST(zzb_nwk_router, test_frames_to_a_sleepy_child_wait)
 	struct zzb_nwk_neighbor *sleepy;
 	struct zzb_nwk_neighbor *mains;
 
+	zzb_nwk_link_rssi(zzb_nwk_neighbor_parent(router), receive_rssi);
+	zzb_nwk_link_assume(zzb_nwk_neighbor_parent(router));
 	start();
 	sleepy = associate(NEW_EUI64, CAP_SLEEPY);
 	mains = associate(NEW_EUI64 + 1, CAP_MAINS);

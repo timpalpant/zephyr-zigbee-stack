@@ -12,11 +12,21 @@ bool zzb_nwk_router_cmd(struct zzb_node *node, struct net_buf *buf, const struct
 			const struct zzb_nwk_cmd *cmd)
 {
 	const struct zzb_frame_meta *meta = zzb_frame_meta(buf);
+	uint16_t mac_src = meta->src.mode == ZZB_MAC_ADDR_SHORT ? meta->src.short_addr : 0xffff;
 
 	switch (cmd->id) {
 	case ZZB_NWK_CMD_LINK_STATUS:
 		zzb_nwk_link_status_rx(node, hdr, cmd, meta);
 		return true;
+	case ZZB_NWK_CMD_ROUTE_REQ:
+		zzb_nwk_rreq_rx(node, hdr, cmd, mac_src);
+		return true;
+	case ZZB_NWK_CMD_ROUTE_REPLY:
+		zzb_nwk_rrep_rx(node, cmd, mac_src);
+		return true;
+	case ZZB_NWK_CMD_NWK_STATUS:
+		zzb_nwk_route_status_rx(node, cmd);
+		return false;
 	default:
 		return false;
 	}
@@ -63,15 +73,25 @@ bool zzb_nwk_router_rx(struct zzb_node *node, struct net_buf *buf,
 	const struct zzb_mac_addr *src = &zzb_frame_meta(buf)->src;
 	uint16_t mac_src = src->mode == ZZB_MAC_ADDR_SHORT ? src->short_addr : 0xffff;
 
-	/* Neighbors do not relay the link status */
-	if (zzb_nwk_is_cmd(buf, hdr, hdr_len, ZZB_NWK_CMD_LINK_STATUS)) {
-		return true;
+	/* The link status has one hop, and the route request its own table */
+	if (zzb_nwk_is_cmd(buf, hdr, hdr_len, ZZB_NWK_CMD_LINK_STATUS) ||
+	    zzb_nwk_is_cmd(buf, hdr, hdr_len, ZZB_NWK_CMD_ROUTE_REQ)) {
+		return hdr->src != node->nwk.nib.short_addr;
 	}
 
 	if (zzb_nwk_is_group(hdr)) {
 		return rx_broadcast(node, buf, hdr, hdr_len, mac_src);
 	}
 
+	if (hdr->src == node->nwk.nib.short_addr) {
+		return false;
+	}
+
 	remove_moved_child(node, hdr, mac_src);
-	return true;
+	if (hdr->dst == node->nwk.nib.short_addr) {
+		return true;
+	}
+
+	zzb_nwk_relay(node, net_buf_ref(buf), hdr, hdr_len);
+	return false;
 }

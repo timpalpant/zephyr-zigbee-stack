@@ -308,6 +308,24 @@ config ZZB_NWK_BTT_COUNT
 	  from other routers. A router drops new broadcasts while its table is
 	  full. An end device replaces its earliest record.
 
+config ZZB_NWK_ROUTE_COUNT
+	int "Route table entries"
+	depends on ZZB_ROUTER_CAPABLE
+	range 1 255
+	default 32
+	help
+	  Routes to destinations that are not neighbors. A new route replaces
+	  the one that has not been used for the longest time.
+
+config ZZB_NWK_DISCOVERY_COUNT
+	int "Route discovery table entries"
+	depends on ZZB_ROUTER_CAPABLE
+	range 1 255
+	default 16
+	help
+	  Route discoveries of the last 10 s that the node has started or
+	  relayed. A new discovery replaces the earliest one.
+
 config ZZB_NWK_ED_TIMEOUT
 	int "Requested Timeout Enumeration of the End Device Timeout Request"
 	range 0 14

@@ -209,7 +209,7 @@ static uint8_t rank(const struct zzb_nwk_neighbor *nb)
 	return is_fresh(nb) ? MAX(in_cost(nb), nb->out_cost) : UINT8_MAX;
 }
 
-/* An entry for a new router neighbor; it can replace a neighbor without a link status or a worse one */
+/* An entry for a new router neighbor, which can replace an old or a worse neighbor */
 static struct zzb_nwk_neighbor *entry_for(struct zzb_node *node, uint8_t cost)
 {
 	struct zzb_nwk_neighbor *worst = NULL;
@@ -324,7 +324,11 @@ void zzb_nwk_link_status_rx(struct zzb_node *node, const struct zzb_nwk_hdr *hdr
 	nb->out_cost = listed_cost(cmd, own);
 	if (nb->out_cost == 0) {
 		send_soon(node);
+		return;
 	}
+
+	/* The neighbor hears the node, so a failed link gets another try */
+	nb->tx_failures = 0;
 }
 
 void zzb_nwk_link_tx_status(struct zzb_node *node, uint16_t mac_dst, enum zzb_mac_status status)

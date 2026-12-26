@@ -15,6 +15,7 @@ struct zzb_frame_meta;
 struct zzb_node;
 struct zzb_nwk_neighbor;
 struct zzb_nwk_rebroadcast;
+struct zzb_nwk_route;
 
 /* Settings record of the parent side */
 #define ZZB_NWK_ROUTER_KEY "nwk/router"
@@ -119,6 +120,9 @@ void zzb_nwk_bcast_stop(struct zzb_node *node);
 struct zzb_nwk_rebroadcast *zzb_nwk_rebroadcast_add(struct zzb_node *node, struct net_buf *frame,
 						    uint32_t delay_ms);
 
+/* Drops the frame of src with the sequence number seq */
+void zzb_nwk_rebroadcast_cancel(struct zzb_node *node, uint16_t src, uint8_t seq);
+
 /* Broadcasts a frame of the node with the complete header hdr (R22 3.6.5); see zzb_nwk_send() */
 int zzb_nwk_bcast_send(struct zzb_node *node, struct net_buf *buf, const struct zzb_nwk_hdr *hdr);
 
@@ -128,6 +132,48 @@ void zzb_nwk_bcast_relay(struct zzb_node *node, const struct net_buf *buf,
 
 /* The neighbor mac_src has relayed the broadcast hdr, a passive acknowledgement */
 void zzb_nwk_bcast_heard(struct zzb_node *node, const struct zzb_nwk_hdr *hdr, uint16_t mac_src);
+
+void zzb_nwk_route_init(struct zzb_node *node);
+void zzb_nwk_route_stop(struct zzb_node *node);
+
+/* The route to dst, or NULL */
+struct zzb_nwk_route *zzb_nwk_route_find(struct zzb_node *node, uint16_t dst);
+
+/* Adds or replaces the route to dst */
+struct zzb_nwk_route *zzb_nwk_route_set(struct zzb_node *node, uint16_t dst, uint16_t next_hop);
+
+/* Whether addr is the address of an end device child */
+bool zzb_nwk_is_ed_child(struct zzb_node *node, uint16_t addr);
+
+/*
+ * Sends a frame with the complete header hdr to the next hop (R22 3.6.3.3). A frame of the node or
+ * of an end device child without a route waits for a route discovery. Returns -EHOSTUNREACH
+ * without a route, -ENOBUFS when too many frames wait, or an error of zzb_nwk_transmit(), and then
+ * buf stays with the caller.
+ */
+int zzb_nwk_unicast(struct zzb_node *node, struct net_buf *buf, const struct zzb_nwk_hdr *hdr);
+
+/* Relays a received unicast frame without security, which it takes */
+void zzb_nwk_relay(struct zzb_node *node, struct net_buf *buf, const struct zzb_nwk_hdr *received,
+		   size_t hdr_len);
+
+/* Handles the confirm of a unicast frame, after zzb_nwk_link_tx_status() */
+void zzb_nwk_route_tx_status(struct zzb_node *node, const struct zzb_frame_meta *meta,
+			     enum zzb_mac_status status);
+
+/* Handles the network status command that the node or an end device child receives */
+void zzb_nwk_route_status_rx(struct zzb_node *node, const struct zzb_nwk_cmd *cmd);
+
+/* Sends the frames that wait for the route to dst */
+void zzb_nwk_route_found(struct zzb_node *node, uint16_t dst);
+
+/* Starts a route discovery for dst unless one runs */
+void zzb_nwk_discover(struct zzb_node *node, uint16_t dst);
+
+/* Handle a received route request and route reply from the MAC source mac_src */
+void zzb_nwk_rreq_rx(struct zzb_node *node, const struct zzb_nwk_hdr *hdr,
+		     const struct zzb_nwk_cmd *cmd, uint16_t mac_src);
+void zzb_nwk_rrep_rx(struct zzb_node *node, const struct zzb_nwk_cmd *cmd, uint16_t mac_src);
 
 void zzb_nwk_aging_init(struct zzb_node *node);
 

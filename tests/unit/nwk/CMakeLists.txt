@@ -26,5 +26,6 @@ target_sources_ifdef(CONFIG_ZZB_ROUTER_CAPABLE app PRIVATE
   src/bcast.c
   src/link_status.c
   src/mesh.c
+  src/route.c
   src/router.c
 )

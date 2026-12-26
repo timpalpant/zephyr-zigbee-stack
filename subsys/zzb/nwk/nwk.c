@@ -25,6 +25,7 @@ void zzb_nwk_init(struct zzb_node *node)
 	k_work_cancel_delayable(&node->nwk.link_timer);
 	if (IS_ENABLED(CONFIG_ZZB_ROUTER_CAPABLE)) {
 		zzb_nwk_bcast_stop(node);
+		zzb_nwk_route_stop(node);
 	}
 
 	node->nwk = (struct zzb_nwk){0};
@@ -88,7 +89,7 @@ int zzb_nwk_transmit(struct zzb_node *node, struct net_buf *buf, const struct zz
 	return zzb_mcps_data_req(node, buf);
 }
 
-static void complete_hdr(const struct zzb_node *node, struct zzb_nwk_hdr *hdr)
+void zzb_nwk_complete_hdr(const struct zzb_node *node, struct zzb_nwk_hdr *hdr)
 {
 	const struct zzb_nib *nib = &node->nwk.nib;
 
@@ -105,7 +106,7 @@ int zzb_nwk_send(struct zzb_node *node, struct net_buf *buf, struct zzb_nwk_hdr 
 {
 	int err;
 
-	complete_hdr(node, hdr);
+	zzb_nwk_complete_hdr(node, hdr);
 	err = zzb_nwk_transmit(node, buf, hdr, mac_dst, ack);
 	if (err) {
 		return err;
@@ -115,12 +116,14 @@ int zzb_nwk_send(struct zzb_node *node, struct net_buf *buf, struct zzb_nwk_hdr 
 	return 0;
 }
 
-static int send_broadcast(struct zzb_node *node, struct net_buf *buf, struct zzb_nwk_hdr *hdr)
+/* Sends a frame of a started router, which has routes */
+static int route(struct zzb_node *node, struct net_buf *buf, struct zzb_nwk_hdr *hdr)
 {
 	int err;
 
-	complete_hdr(node, hdr);
-	err = zzb_nwk_bcast_send(node, buf, hdr);
+	zzb_nwk_complete_hdr(node, hdr);
+	err = zzb_nwk_is_broadcast(hdr->dst) ? zzb_nwk_bcast_send(node, buf, hdr)
+					     : zzb_nwk_unicast(node, buf, hdr);
 	if (err) {
 		return err;
 	}
@@ -129,19 +132,30 @@ static int send_broadcast(struct zzb_node *node, struct net_buf *buf, struct zzb
 	return 0;
 }
 
+struct net_buf *zzb_nwk_cmd_buf(const struct zzb_nwk_hdr *hdr, const struct zzb_nwk_cmd *cmd)
+{
+	struct net_buf *buf = zzb_buf_alloc(K_NO_WAIT);
+
+	if (buf == NULL) {
+		return NULL;
+	}
+
+	net_buf_reserve(buf, ZZB_MAC_DATA_HDR_LEN + zzb_nwk_hdr_len(hdr) + ZZB_NWK_AUX_LEN);
+	net_buf_add(buf, zzb_nwk_cmd_write(cmd, net_buf_tail(buf)));
+	zzb_frame_meta(buf)->handle = ZZB_NWK_CMD_HANDLE | cmd->id;
+	return buf;
+}
+
 int zzb_nwk_send_cmd(struct zzb_node *node, struct zzb_nwk_hdr *hdr, const struct zzb_nwk_cmd *cmd,
 		     uint16_t mac_dst, bool ack)
 {
-	struct net_buf *buf = zzb_buf_alloc(K_NO_WAIT);
+	struct net_buf *buf = zzb_nwk_cmd_buf(hdr, cmd);
 	int err;
 
 	if (buf == NULL) {
 		return -ENOBUFS;
 	}
 
-	net_buf_reserve(buf, ZZB_MAC_DATA_HDR_LEN + zzb_nwk_hdr_len(hdr) + ZZB_NWK_AUX_LEN);
-	net_buf_add(buf, zzb_nwk_cmd_write(cmd, net_buf_tail(buf)));
-	zzb_frame_meta(buf)->handle = ZZB_NWK_CMD_HANDLE | cmd->id;
 	hdr->type = ZZB_NWK_FRAME_CMD;
 
 	err = zzb_nwk_send(node, buf, hdr, mac_dst, ack);
@@ -168,6 +182,17 @@ int zzb_nlde_data_req(struct zzb_node *node, struct net_buf *buf, uint16_t dst_a
 		return -EBUSY;
 	}
 
+	hdr = (struct zzb_nwk_hdr){
+		.type = ZZB_NWK_FRAME_DATA,
+		.flags = (broadcast ? 0 : ZZB_NWK_DISCOVER_ROUTE) | (secure ? ZZB_NWK_SECURITY : 0),
+		.dst = dst_addr,
+		.radius = radius ? radius : ZZB_NWK_DEFAULT_RADIUS,
+	};
+
+	if (IS_ENABLED(CONFIG_ZZB_ROUTER_CAPABLE) && node->nwk.started) {
+		return route(node, buf, &hdr);
+	}
+
 	if (!broadcast) {
 		next_hop = zzb_nwk_neighbor_find_short(node, dst_addr);
 	}
@@ -180,17 +205,6 @@ int zzb_nlde_data_req(struct zzb_node *node, struct net_buf *buf, uint16_t dst_a
 		return -ENOTCONN;
 	}
 
-	hdr = (struct zzb_nwk_hdr){
-		.type = ZZB_NWK_FRAME_DATA,
-		.flags = (broadcast ? 0 : ZZB_NWK_DISCOVER_ROUTE) | (secure ? ZZB_NWK_SECURITY : 0),
-		.dst = dst_addr,
-		.radius = radius ? radius : ZZB_NWK_DEFAULT_RADIUS,
-	};
-
-	if (IS_ENABLED(CONFIG_ZZB_ROUTER_CAPABLE) && node->nwk.started && broadcast) {
-		return send_broadcast(node, buf, &hdr);
-	}
-
 	/* A broadcast from an end device is a MAC unicast to the parent without ACK (R22 3.6.5) */
 	return zzb_nwk_send(node, buf, &hdr, next_hop->short_addr, !broadcast);
 }
@@ -201,6 +215,11 @@ void zzb_mcps_data_conf(struct zzb_node *node, const struct zzb_frame_meta *meta
 	zzb_nwk_parent_tx_status(node, status);
 	if (IS_ENABLED(CONFIG_ZZB_ROUTER_CAPABLE) && (meta->flags & ZZB_FRAME_ACK_REQ)) {
 		zzb_nwk_link_tx_status(node, meta->dst.short_addr, status);
+	}
+
+	if (IS_ENABLED(CONFIG_ZZB_ROUTER_CAPABLE) && node->nwk.started &&
+	    (meta->flags & ZZB_FRAME_ACK_REQ)) {
+		zzb_nwk_route_tx_status(node, meta, status);
 	}
 
 	switch (meta->handle) {
@@ -225,6 +244,12 @@ static bool for_node(const struct zzb_node *node, const struct zzb_nwk_hdr *hdr)
 
 	if (hdr->src == nib->short_addr && !node->nwk.started) {
 		return false;
+	}
+
+	/* A router relays the frames of its network */
+	if (node->nwk.started && (hdr->flags & ZZB_NWK_SECURITY) &&
+	    !(hdr->flags & ZZB_NWK_MULTICAST) && hdr->dst < FIRST_SPECIAL_ADDR) {
+		return true;
 	}
 
 	/*
@@ -273,7 +298,10 @@ static bool unsecured_allowed(const struct zzb_node *node, const struct net_buf 
 	return nwk->op == ZZB_NWK_OP_REJOIN && !nwk->join_secure;
 }
 
-/* A device without an entry can only rejoin or send its link status. An end device was a child once. */
+/*
+ * A device without an entry can only rejoin or send its link status. An end device was a child
+ * once.
+ */
 static bool drop_stranger(struct zzb_node *node, struct net_buf *buf,
 			  const struct zzb_nwk_hdr *hdr, int hdr_len)
 {

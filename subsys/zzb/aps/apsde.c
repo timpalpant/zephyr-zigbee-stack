@@ -457,7 +457,7 @@ int zzb_apsde_data_req(struct zzb_node *node, struct net_buf *buf, const struct 
 	return 0;
 }
 
-void zzb_nlde_data_conf(struct zzb_node *node, uint8_t handle, enum zzb_mac_status status)
+void zzb_nlde_data_conf(struct zzb_node *node, uint8_t handle, uint8_t status)
 {
 	struct zzb_aps_tx *tx;
 

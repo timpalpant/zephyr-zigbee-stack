@@ -54,6 +54,17 @@ struct zzb_nwk_neighbor *zzb_nwk_neighbor_find_short(struct zzb_node *node, uint
 	return NULL;
 }
 
+uint64_t zzb_nwk_ext_addr(struct zzb_node *node, uint16_t short_addr)
+{
+	const struct zzb_nwk_neighbor *nb = zzb_nwk_neighbor_find_short(node, short_addr);
+
+	if (short_addr == node->nwk.nib.short_addr) {
+		return node->eui64;
+	}
+
+	return nb != NULL ? nb->ext_addr : zzb_nwk_addr_map_ext(node, short_addr);
+}
+
 struct zzb_nwk_neighbor *zzb_nwk_neighbor_parent(struct zzb_node *node)
 {
 	ARRAY_FOR_EACH_PTR(node->nwk.neighbors, nb) {

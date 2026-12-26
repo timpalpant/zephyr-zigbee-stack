@@ -30,6 +30,7 @@ void zzb_nwk_router_init(struct zzb_node *node)
 	zzb_nwk_aging_init(node);
 	zzb_nwk_link_init(node);
 	zzb_nwk_bcast_init(node);
+	zzb_nwk_route_init(node);
 }
 
 void zzb_nwk_beacon_update(struct zzb_node *node)
@@ -103,5 +104,6 @@ void zzb_nwk_router_stop(struct zzb_node *node)
 	k_work_cancel_delayable(&node->nwk.aging);
 	k_work_cancel_delayable(&node->nwk.link_timer);
 	zzb_nwk_bcast_stop(node);
+	zzb_nwk_route_stop(node);
 	zzb_mac_stop_parent(node);
 }

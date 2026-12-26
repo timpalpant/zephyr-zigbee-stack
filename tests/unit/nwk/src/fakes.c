@@ -17,7 +17,7 @@ DEFINE_FFF_GLOBALS;
 DEFINE_FAKE_VOID_FUNC(zzb_mlme_set_pan_id, struct zzb_node *, uint16_t);
 DEFINE_FAKE_VOID_FUNC(zzb_mlme_set_short_addr, struct zzb_node *, uint16_t);
 DEFINE_FAKE_VALUE_FUNC(int, zzb_mcps_data_req, struct zzb_node *, struct net_buf *);
-DEFINE_FAKE_VOID_FUNC(zzb_nlde_data_conf, struct zzb_node *, uint8_t, enum zzb_mac_status);
+DEFINE_FAKE_VOID_FUNC(zzb_nlde_data_conf, struct zzb_node *, uint8_t, uint8_t);
 DEFINE_FAKE_VOID_FUNC(zzb_nlde_data_ind, struct zzb_node *, struct net_buf *, uint16_t, uint16_t,
 		      bool);
 DEFINE_FAKE_VALUE_FUNC(int, zzb_mlme_scan_req, struct zzb_node *, uint32_t, uint8_t);
@@ -268,7 +268,7 @@ void receive_frame(struct zzb_node *node, struct zzb_node *sender, const struct 
 	size_t hdr_len = zzb_nwk_hdr_len(hdr);
 
 	zassert_not_null(buf);
-	net_buf_reserve(buf, ZZB_NWK_AUX_LEN);
+	net_buf_reserve(buf, ZZB_MAC_DATA_HDR_LEN + ZZB_NWK_AUX_LEN);
 	zzb_nwk_hdr_write(hdr, net_buf_add(buf, hdr_len));
 	net_buf_add_mem(buf, payload, len);
 	if (hdr->flags & ZZB_NWK_SECURITY) {

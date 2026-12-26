@@ -50,6 +50,8 @@ if(CONFIG_ZZB_ROUTER_CAPABLE AND CONFIG_ZZB_NWK)
     nwk/router/child.c
     nwk/router/child_rejoin.c
     nwk/router/link_status.c
+    nwk/router/route.c
+    nwk/router/rreq.c
     nwk/router/rx.c
     nwk/router/start.c
     nwk/router/store.c

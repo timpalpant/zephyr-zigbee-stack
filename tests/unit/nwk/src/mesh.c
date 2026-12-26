@@ -56,12 +56,13 @@ struct zzb_nwk_neighbor *add_child(struct zzb_node *router, uint64_t ext_addr, u
 
 size_t parse_sent_data(int i, struct zzb_node *receiver, struct zzb_nwk_hdr *hdr, uint8_t *payload)
 {
-	struct net_buf *buf = zzb_buf_alloc(K_NO_WAIT);
+	struct net_buf *buf;
 	size_t len;
 	int hdr_len;
 
-	zassert_not_null(buf);
 	zassert_true(i < zzb_mcps_data_req_fake.call_count);
+	buf = zzb_buf_alloc(K_NO_WAIT);
+	zassert_not_null(buf);
 	net_buf_add_mem(buf, sent[i].data, sent[i].len);
 	hdr_len = zzb_nwk_hdr_parse(buf->data, buf->len, hdr);
 	zassert_true(hdr_len > 0);

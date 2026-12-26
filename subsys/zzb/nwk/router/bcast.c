@@ -156,6 +156,15 @@ struct zzb_nwk_rebroadcast *zzb_nwk_rebroadcast_add(struct zzb_node *node, struc
 	return NULL;
 }
 
+void zzb_nwk_rebroadcast_cancel(struct zzb_node *node, uint16_t src, uint8_t seq)
+{
+	ARRAY_FOR_EACH_PTR(node->nwk.rebroadcasts, entry) {
+		if (entry->frame != NULL && entry->src == src && entry->seq == seq) {
+			clear(entry);
+		}
+	}
+}
+
 /* Takes frame. Without a free entry a relayed frame is lost here; other routers relay it too. */
 static void add_with_passive_ack(struct zzb_node *node, struct net_buf *frame,
 				 const struct zzb_nwk_hdr *hdr, uint32_t delay_ms, uint8_t left)

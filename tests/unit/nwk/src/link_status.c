@@ -334,6 +334,14 @@ ZTEST(zzb_nwk_link_status, test_failed_link)
 	zassert_equal(zzb_nwk_link_cost(nb), 0);
 	zzb_mcps_data_conf(router, &meta, ZZB_MAC_STATUS_SUCCESS);
 	zassert_equal(zzb_nwk_link_cost(nb), 1);
+
+	/* A neighbor that still hears the node gets another try */
+	zzb_mcps_data_conf(router, &meta, ZZB_MAC_STATUS_NO_ACK);
+	zzb_mcps_data_conf(router, &meta, ZZB_MAC_STATUS_NO_ACK);
+	hear(NEIGHBOR_EUI64, 0x4000, 0);
+	zassert_equal(nb->tx_failures, ZZB_NWK_LINK_FAILURES);
+	hear(NEIGHBOR_EUI64, 0x4000, 1);
+	zassert_equal(zzb_nwk_link_cost(nb), 1);
 }
 
 static void *setup(void)

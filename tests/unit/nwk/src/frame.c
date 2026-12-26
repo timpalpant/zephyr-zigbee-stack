@@ -6,6 +6,7 @@
 
 #include "common/buf.h"
 #include "nwk/frame.h"
+#include "nwk/nwk.h"
 
 static void check_hdr_round_trip(const uint8_t *bytes, size_t len,
 				 const struct zzb_nwk_hdr *expected)
@@ -220,6 +221,12 @@ ZTEST(zzb_nwk_frame, test_network_status)
 
 	cmd = check_cmd_round_trip(no_addr, sizeof(no_addr));
 	zassert_equal(cmd.nwk_status.code, 0x0f);
+	zassert_false(cmd.nwk_status.has_addr);
+
+	/* R22 Table 3-72 */
+	cmd = check_cmd_round_trip((uint8_t[]){0x03, 0x13, 0x42}, 3);
+	zassert_equal(cmd.nwk_status.code, ZZB_NWK_CODE_UNKNOWN_CMD);
+	zassert_equal(cmd.nwk_status.cmd_id, 0x42);
 	zassert_false(cmd.nwk_status.has_addr);
 }
 

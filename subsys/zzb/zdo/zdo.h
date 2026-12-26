@@ -29,6 +29,7 @@ enum zzb_zdp_cluster {
 	ZZB_ZDP_BIND_REQ = 0x0021,
 	ZZB_ZDP_UNBIND_REQ = 0x0022,
 	ZZB_ZDP_MGMT_LQI_REQ = 0x0031,
+	ZZB_ZDP_MGMT_RTG_REQ = 0x0032,
 	ZZB_ZDP_MGMT_BIND_REQ = 0x0033,
 	ZZB_ZDP_MGMT_LEAVE_REQ = 0x0034,
 	ZZB_ZDP_MGMT_PERMIT_JOINING_REQ = 0x0036,
@@ -121,6 +122,7 @@ void zzb_zdo_serve_match_desc(struct zzb_node *node, const struct zzb_zdo_req *r
 
 /* Server of the management requests */
 void zzb_zdo_serve_mgmt_lqi(struct zzb_node *node, const struct zzb_zdo_req *req);
+void zzb_zdo_serve_mgmt_rtg(struct zzb_node *node, const struct zzb_zdo_req *req);
 void zzb_zdo_serve_mgmt_bind(struct zzb_node *node, const struct zzb_zdo_req *req);
 void zzb_zdo_serve_mgmt_permit_joining(struct zzb_node *node, const struct zzb_zdo_req *req);
 void zzb_zdo_serve_mgmt_leave(struct zzb_node *node, const struct zzb_zdo_req *req);

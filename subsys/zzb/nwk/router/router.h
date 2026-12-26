@@ -126,6 +126,10 @@ void zzb_nwk_rebroadcast_cancel(struct zzb_node *node, uint16_t src, uint8_t seq
 /* Broadcasts a frame of the node with the complete header hdr (R22 3.6.5); see zzb_nwk_send() */
 int zzb_nwk_bcast_send(struct zzb_node *node, struct net_buf *buf, const struct zzb_nwk_hdr *hdr);
 
+/* As zzb_nwk_bcast_send() for a payload, after a random delay up to nwkcMaxBroadcastJitter */
+int zzb_nwk_bcast_send_later(struct zzb_node *node, const struct zzb_nwk_hdr *hdr,
+			     const uint8_t *payload, size_t len);
+
 /* Relays a broadcast that the node has received from mac_src for the first time */
 void zzb_nwk_bcast_relay(struct zzb_node *node, const struct net_buf *buf,
 			 const struct zzb_nwk_hdr *received, size_t hdr_len, uint16_t mac_src);
@@ -178,6 +182,13 @@ void zzb_nwk_relay(struct zzb_node *node, struct net_buf *buf, const struct zzb_
 void zzb_nwk_route_tx_status(struct zzb_node *node, const struct zzb_frame_meta *meta,
 			     enum zzb_mac_status status);
 
+/*
+ * Sends the network status cmd to dst. Without a route the command goes to the neighbor fallback
+ * unless that is 0xffff.
+ */
+void zzb_nwk_send_status(struct zzb_node *node, const struct zzb_nwk_cmd *cmd, uint16_t dst,
+			 uint16_t fallback);
+
 /* Handles the network status command that the node or an end device child receives */
 void zzb_nwk_route_status_rx(struct zzb_node *node, const struct zzb_nwk_cmd *cmd);
 
@@ -211,6 +222,25 @@ bool zzb_nwk_addr_in_use(struct zzb_node *node, uint16_t addr, uint64_t ext_addr
 
 /* A random address that is not in use (stochastic addressing) */
 uint16_t zzb_nwk_alloc_addr(struct zzb_node *node);
+
+/* Tells a child with a secured rejoin response to its address old that it has a new one */
+void zzb_nwk_send_new_addr(struct zzb_node *node, const struct zzb_nwk_neighbor *child,
+			   uint16_t old);
+
+/*
+ * Two devices use addr: gives the node or an end device child another address, and tells the
+ * network
+ */
+void zzb_nwk_conflict_detected(struct zzb_node *node, uint16_t addr);
+
+/* Another device has told the network of a conflict on addr */
+void zzb_nwk_conflict_rx(struct zzb_node *node, uint16_t addr);
+
+/*
+ * Returns false after zzb_nwk_conflict_detected() when the node or a neighbor has the address
+ * short_addr and another IEEE address
+ */
+bool zzb_nwk_check_addr(struct zzb_node *node, uint16_t short_addr, uint64_t ext_addr);
 
 /*
  * Relays a received frame, without security, as needed. Returns whether the node processes it.

@@ -242,21 +242,40 @@ int zzb_nwk_bcast_send(struct zzb_node *node, struct net_buf *buf, const struct 
 	return 0;
 }
 
+/* Broadcasts the frame for the first time after a random delay */
+static int start(struct zzb_node *node, const struct zzb_nwk_hdr *hdr, const uint8_t *payload,
+		 size_t len)
+{
+	struct net_buf *frame = zzb_nwk_store(hdr, payload, len);
+
+	if (frame == NULL) {
+		return -ENOBUFS;
+	}
+
+	send_to_sleepy_children(node, frame, hdr);
+	add_with_passive_ack(node, frame, hdr, sys_rand32_get() % JITTER_MS, RETRIES + 1);
+	return 0;
+}
+
+int zzb_nwk_bcast_send_later(struct zzb_node *node, const struct zzb_nwk_hdr *hdr,
+			     const uint8_t *payload, size_t len)
+{
+	if (zzb_nwk_btt_add(node, hdr->src, hdr->seq) != 0) {
+		return -ENOBUFS;
+	}
+
+	return start(node, hdr, payload, len);
+}
+
 void zzb_nwk_bcast_relay(struct zzb_node *node, const struct net_buf *buf,
 			 const struct zzb_nwk_hdr *received, size_t hdr_len, uint16_t mac_src)
 {
 	struct zzb_nwk_hdr hdr = *received;
-	struct net_buf *frame;
 
 	hdr.radius--;
 	/* R22 3.3.1.1.9: only the end device itself sets the bit */
 	hdr.flags &= ~ZZB_NWK_ED_INITIATOR;
-	frame = zzb_nwk_store(&hdr, buf->data + hdr_len, buf->len - hdr_len);
-	if (frame == NULL) {
-		return;
+	if (start(node, &hdr, buf->data + hdr_len, buf->len - hdr_len) == 0) {
+		zzb_nwk_bcast_heard(node, &hdr, mac_src);
 	}
-
-	send_to_sleepy_children(node, frame, &hdr);
-	add_with_passive_ack(node, frame, &hdr, sys_rand32_get() % JITTER_MS, RETRIES + 1);
-	zzb_nwk_bcast_heard(node, &hdr, mac_src);
 }

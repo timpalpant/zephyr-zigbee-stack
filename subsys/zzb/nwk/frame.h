@@ -128,6 +128,8 @@ struct zzb_nwk_cmd {
 			/* Present after a routing failure or an address conflict (R22 3.4.3.3.2) */
 			bool has_addr;
 			uint16_t addr;
+			/* The unknown command of ZZB_NWK_CODE_UNKNOWN_CMD (R22 Table 3-72) */
+			uint8_t cmd_id;
 		} nwk_status;
 		/* ZZB_NWK_CMD_LEAVE */
 		uint8_t leave_options;

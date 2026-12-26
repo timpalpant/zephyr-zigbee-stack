@@ -169,6 +169,56 @@ ZTEST(zzb_zdo_parent, test_mgmt_lqi_of_children)
 	zassert_equal(sent[0].data[5 + 22 + 18], 0x16);
 }
 
+/* A neighbor whose link status is too old is not part of the topology any more */
+ZTEST(zzb_zdo_parent, test_mgmt_lqi_of_a_stale_neighbor)
+{
+	static const uint8_t req[] = {0x26, 0x00};
+	struct zzb_nwk_neighbor *nb = add_child(0);
+
+	nb->relationship = ZZB_NWK_REL_SIBLING;
+	nb->device_type = ZZB_NWK_DEVICE_ROUTER;
+	receive(ZZB_ZDP_MGMT_LQI_REQ, NODE_ADDR, req, sizeof(req));
+	zassert_equal(sent[0].data[2], 0);
+	zzb_nwk_link_up_fake.return_val = true;
+	receive(ZZB_ZDP_MGMT_LQI_REQ, NODE_ADDR, req, sizeof(req));
+	zassert_equal(sent[1].data[2], 1);
+}
+
+/* R22 Table 2-132 */
+ZTEST(zzb_zdo_parent, test_mgmt_rtg)
+{
+	static const uint8_t rsp[] = {0x27, 0x00, 0x02, 0x00, 0x02,
+				      /* Destination, flags, next hop */
+				      0x34, 0x12, 0x00, 0x01, 0x40,
+				      0x00, 0x00, 0x38, 0x02, 0x40};
+	uint8_t req[] = {0x27, 0x00};
+
+	router->nwk.routes[0] = (struct zzb_nwk_route){
+		.in_use = true, .dst = 0x1234, .next_hop = 0x4001};
+	router->nwk.routes[2] = (struct zzb_nwk_route){.in_use = true,
+						       .dst = 0x0000,
+						       .next_hop = 0x4002,
+						       .many_to_one = true,
+						       .no_cache = true,
+						       .record_required = true};
+	receive(ZZB_ZDP_MGMT_RTG_REQ, NODE_ADDR, req, sizeof(req));
+	check_response(0, ZZB_ZDP_MGMT_RTG_REQ | ZZB_ZDP_RSP, rsp, sizeof(rsp));
+
+	req[1] = 1;
+	receive(ZZB_ZDP_MGMT_RTG_REQ, NODE_ADDR, req, sizeof(req));
+	zassert_equal(sent[1].len, 5 + 5);
+	zassert_equal(sent[1].data[4], 1);
+	receive(ZZB_ZDP_MGMT_RTG_REQ, 0xfffd, req, sizeof(req));
+	zassert_equal(zzb_apsde_data_req_fake.call_count, 2);
+	memset(router->nwk.routes, 0, sizeof(router->nwk.routes));
+
+	/* An end device has no routes */
+	router->router = false;
+	receive(ZZB_ZDP_MGMT_RTG_REQ, NODE_ADDR, req, sizeof(req));
+	check_response(2, ZZB_ZDP_MGMT_RTG_REQ | ZZB_ZDP_RSP,
+		       (uint8_t[]){0x27, ZZB_ZDP_NOT_SUPPORTED}, 2);
+}
+
 /* Checks that frame i is a Parent_annce of count children from child first */
 static void check_parent_annce(int i, int first, int count)
 {

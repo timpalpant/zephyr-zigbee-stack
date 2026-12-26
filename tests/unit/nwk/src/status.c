@@ -149,6 +149,41 @@ ZTEST(zzb_nwk_status, test_address_conflict_is_reported)
 	zassert_equal(zzb_nlme_nwk_status_ind_fake.arg2_val, CHILD_SHORT);
 }
 
+/* R22 3.6.1.9: Device_annce verifies the address too */
+ZTEST(zzb_nwk_status, test_address_of_another_device)
+{
+	zzb_nwk_verify_addr(child, CHILD_SHORT, child->eui64);
+	zzb_nwk_verify_addr(child, CHILD_SHORT + 1, OTHER_EUI64);
+	zassert_equal(zzb_nlme_nwk_status_ind_fake.call_count, 0);
+	zzb_nwk_verify_addr(child, CHILD_SHORT, OTHER_EUI64);
+	zassert_equal(zzb_nlme_nwk_status_ind_fake.call_count, 1);
+	zassert_equal(zzb_nlme_nwk_status_ind_fake.arg1_val, ZZB_NWK_CODE_ADDR_CONFLICT);
+	zassert_equal(zzb_mcps_data_req_fake.call_count, 1);
+}
+
+/* R22 3.6.13 */
+ZTEST(zzb_nwk_status, test_unknown_command)
+{
+	static const uint8_t unknown[] = {0x42, 0x01};
+	struct zzb_nwk_hdr hdr = cmd_hdr(CHILD_SHORT, ZZB_NWK_SECURITY);
+	struct zzb_nwk_cmd cmd;
+
+	receive_frame(child, parent, &hdr, unknown, sizeof(unknown));
+	zassert_equal(zzb_mcps_data_req_fake.call_count, 1);
+	zassert_equal(sent[0].meta.dst.short_addr, PARENT_SHORT);
+	zassert_equal(sent[0].meta.flags, ZZB_FRAME_ACK_REQ);
+	parse_sent_cmd(0, parent, &hdr, &cmd);
+	zassert_equal(hdr.dst, PARENT_SHORT);
+	zassert_equal(cmd.id, ZZB_NWK_CMD_NWK_STATUS);
+	zassert_equal(cmd.nwk_status.code, ZZB_NWK_CODE_UNKNOWN_CMD);
+	zassert_equal(cmd.nwk_status.cmd_id, 0x42);
+
+	/* Not for a broadcast */
+	hdr = cmd_hdr(0xfffd, ZZB_NWK_SECURITY);
+	receive_frame(child, parent, &hdr, unknown, sizeof(unknown));
+	zassert_equal(zzb_mcps_data_req_fake.call_count, 1);
+}
+
 ZTEST(zzb_nwk_status, test_matching_or_unchecked_addresses_pass)
 {
 	receive_data(child->eui64);

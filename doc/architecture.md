@@ -360,6 +360,15 @@ While the node has a parent and no NLME procedure runs, NO_ACK in MCPS-DATA.conf
 - On a node on a network with no NLME procedure running, a frame to the address of the node with a destination IEEE address other than its EUI-64 (R22 3.6.1.9.2, checked after NWK security) is dropped. The node broadcasts a network status command with address conflict (0x0d) and its address to 0xfffd, with the source IEEE address and NWK security, as MAC unicast to the parent without ACK request, and issues NLME-NWK-STATUS.indication with the same code and address; BDB rejoins. The random jitter of R22 3.6.1.9.3 is not applied, because the frame of an end device goes to its parent, which applies the jitter when it relays the broadcast.
 - An unsolicited rejoin response from the parent with a new address sets the address, saves the NWK records and produces NLME-NWK-STATUS.indication with network address update (0x10) and the new address (R22 3.6.1.9.3).
 
+- `zzb_nwk_verify_addr()` checks the addresses of a received Device_annce. The own network address with another IEEE address is a conflict as above. A neighbor that announces another network address gets it in its entry, also the parent of an end device.
+- A secured unicast command with an unknown identifier to the node is answered with the network status unknown command (0x13) and the identifier (R22 3.6.13).
+- A started router resolves a conflict on its own address without a rejoin (`nwk/router/addr_conflict.c`, R22 3.6.1.9.3). It takes a random address, saves it and issues NLME-NWK-STATUS.indication with network address update; BDB sends Device_annce. Triggers are a frame with the own destination address and another destination IEEE address, a frame or Device_annce with the own source address and another IEEE address, an address conflict command about the own address, and a new broadcast from the own address later than nwkNetworkBroadcastDeliveryTime after the start.
+- A router compares the source addresses of every secured frame and of Device_annce with its neighbor table, and not with nwkAddressMap, whose entries can be old. A rejoin request is not compared, because the parent gives the device an address that is not in use.
+- When the address belongs to an end device child, the router gives the child a random address with a secured rejoin response to its old address. A child that does not receive the response uses the old address, for which the router has no entry, and is told to leave and rejoin.
+- A router that detects a conflict broadcasts the address conflict command after up to nwkcMaxBroadcastJitter, for its own conflict from the new address. A received command about the same address cancels the broadcast. While a report is broadcast, a second one for the same address is not started.
+- An end device child whose Device_annce has an address that is not the one of its entry has another parent, and its entry is removed.
+- PAN ID conflicts are not reported or resolved.
+
 ### Parent side
 
 `nwk/router/` holds the parent side. `cfg->router` selects the role of a node for its lifetime; `zzb_node_init()` returns `-ENOTSUP` for a router that is sleepy or built without `CONFIG_ZZB_ROUTER_CAPABLE`.
@@ -555,10 +564,10 @@ The end device processes the commands a trust center sends (R22 4.4.1.3, 4.4.1.5
 
 - `zzb_apsde_data_ind()` passes frames to endpoint 0 with profile 0x0000 and a non-empty ASDU to ZDO. Group frames and frames with another destination endpoint go to ZCL (section 16); the group flag is checked first, since a group frame has destination endpoint 0 in the indication.
 - A request is a broadcast when its network destination is a broadcast address. No error status answers a broadcast request (R22 2.4.4.1).
-- Broadcasts of the requests R22 allows only as unicast are dropped: Node_Desc, Power_Desc, Simple_Desc, Active_EP (R22 2.4.2.1), Bind, Unbind, Mgmt_Lqi, Mgmt_Bind and Mgmt_Leave.
+- Broadcasts of the requests R22 allows only as unicast are dropped: Node_Desc, Power_Desc, Simple_Desc, Active_EP (R22 2.4.2.1), Bind, Unbind, Mgmt_Lqi, Mgmt_Rtg, Mgmt_Bind and Mgmt_Leave.
 - A unicast request without a handler gets a response of the TSN and NOT_SUPPORTED (0x84); such a broadcast is dropped (R22 2.4.4.1). A supported request with a short payload is dropped.
 - Responses (cluster bit 15 set) go to the transaction table of the client; responses that match no transaction are dropped.
-- A received Device_annce updates the nwkAddressMap entry of its IEEE address, when there is one (R22 2.5.4.5.5); it adds no entry. Address conflict detection from Device_annce is optional for an end device (PICS NLF31, NLF32) and is not implemented. A binding to an IEEE address that is not the trust center, a neighbor or in nwkAddressMap is accepted but skipped when sending (section 11).
+- A received Device_annce updates the nwkAddressMap entry of its IEEE address, when there is one (R22 2.5.4.5.5); it adds no entry. NWK checks both addresses with `zzb_nwk_verify_addr()` (section 10). A binding to an IEEE address that is not the trust center, a neighbor or in nwkAddressMap is accepted but skipped when sending (section 11).
 - An end device drops Parent_annce (R22 2.4.3.1.12).
 
 ### Server
@@ -596,7 +605,8 @@ Bindings (R22 2.4.3.2.2, 2.4.3.2.3):
 
 Management (R22 2.4.3.3, 2.4.4.4):
 
-- Mgmt_Lqi_rsp lists the neighbor entries with a relationship. A record holds nwkExtendedPANID, the extended address (0xffffffffffffffff when unknown), the network address, the device type, RxOnWhenIdle (1 for a coordinator or router, 2 unknown for an end device), the relationship, permit joining 2 (unknown), the depth (0 for the coordinator, from the beacon for a router) and the LQI. The NWK record does not store the depth, so after a reboot a router parent is reported with depth 0; the router (milestone 20) needs the depth of its parent for its own beacon and stores it.
+- Mgmt_Lqi_rsp lists the neighbor entries with a relationship; a router omits a sibling whose link is not up. A record holds nwkExtendedPANID, the extended address (0xffffffffffffffff when unknown), the network address, the device type, RxOnWhenIdle (1 for a coordinator or router, 2 unknown for an end device), the relationship, permit joining 2 (unknown), the depth (0 for the coordinator, from the beacon for a router) and the LQI. The NWK record does not store the depth, so after a reboot a router parent is reported with depth 0; the router (milestone 20) needs the depth of its parent for its own beacon and stores it.
+- Mgmt_Rtg_rsp lists the route table of a router, whose entries are all active, with the memory constrained, many-to-one and route record required flags. An end device answers NOT_SUPPORTED.
 - For a child of a router the record has its RxOnWhenIdle and the depth of the router + 1. An unauthenticated child is left out, since the relationship field has no value for it.
 - Mgmt_Bind_rsp lists the binding entries with the EUI-64 of the node as source address; an empty table gives SUCCESS with zero counts and no list.
 - Both responses hold as many whole records from the start index as fit in `ZZB_APS_MAX_ASDU`: 3 neighbor records, or 3 bindings with an IEEE destination. A start index past the end gives SUCCESS with list count 0. R22 Table 2-129 limits the neighbor records to two, a value derived from the 802.15.4-2003 frame size.

@@ -190,15 +190,18 @@ static void unbind_req(struct zzb_node *node, const struct zzb_zdo_req *req)
 static void device_annce(struct zzb_node *node, const struct zzb_zdo_req *req)
 {
 	uint64_t ext_addr;
+	uint16_t mapped;
 	uint16_t addr;
 
 	if (req->len < 11) {
 		return;
 	}
 
+	addr = sys_get_le16(req->payload);
 	ext_addr = sys_get_le64(req->payload + 2);
-	if (zzb_nwk_addr_map_find(node, ext_addr, &addr) == 0) {
-		zzb_nlme_set_addr_map(node, ext_addr, sys_get_le16(req->payload));
+	zzb_nwk_verify_addr(node, addr, ext_addr);
+	if (zzb_nwk_addr_map_find(node, ext_addr, &mapped) == 0) {
+		zzb_nlme_set_addr_map(node, ext_addr, addr);
 	}
 }
 
@@ -213,6 +216,7 @@ static bool unicast_only(uint16_t cluster)
 	case ZZB_ZDP_BIND_REQ:
 	case ZZB_ZDP_UNBIND_REQ:
 	case ZZB_ZDP_MGMT_LQI_REQ:
+	case ZZB_ZDP_MGMT_RTG_REQ:
 	case ZZB_ZDP_MGMT_BIND_REQ:
 	case ZZB_ZDP_MGMT_LEAVE_REQ:
 		return true;
@@ -259,6 +263,9 @@ void zzb_zdo_server(struct zzb_node *node, const struct zzb_zdo_req *req)
 		return;
 	case ZZB_ZDP_MGMT_LQI_REQ:
 		zzb_zdo_serve_mgmt_lqi(node, req);
+		return;
+	case ZZB_ZDP_MGMT_RTG_REQ:
+		zzb_zdo_serve_mgmt_rtg(node, req);
 		return;
 	case ZZB_ZDP_MGMT_BIND_REQ:
 		zzb_zdo_serve_mgmt_bind(node, req);

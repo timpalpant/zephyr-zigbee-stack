@@ -75,6 +75,7 @@ int zzb_nlme_start_router_req(struct zzb_node *node)
 	}
 
 	nwk->started = true;
+	nwk->started_at = k_uptime_get();
 	zzb_nwk_router_save(node);
 	zzb_nwk_beacon_update(node);
 	zzb_nwk_link_start(node);

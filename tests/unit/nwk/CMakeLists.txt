@@ -23,6 +23,7 @@ target_sources(app PRIVATE
   src/status.c
 )
 target_sources_ifdef(CONFIG_ZZB_ROUTER_CAPABLE app PRIVATE
+  src/addr_conflict.c
   src/bcast.c
   src/link_status.c
   src/mesh.c

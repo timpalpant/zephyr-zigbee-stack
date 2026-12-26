@@ -29,6 +29,17 @@ static int send_response(struct zzb_node *node, const struct zzb_nwk_hdr *req, u
 	return zzb_nwk_send_cmd(node, &hdr, &cmd, req->src, true);
 }
 
+void zzb_nwk_send_new_addr(struct zzb_node *node, const struct zzb_nwk_neighbor *child, uint16_t old)
+{
+	const struct zzb_nwk_hdr hdr = {
+		.flags = ZZB_NWK_SECURITY,
+		.src = old,
+		.src_ext = child->ext_addr,
+	};
+
+	send_response(node, &hdr, child->short_addr, ZZB_MAC_STATUS_SUCCESS);
+}
+
 /* The lowest frame counters to accept from ext_addr, 0 for a device that is new */
 static void get_in_fc(struct zzb_node *node, uint64_t ext_addr, uint32_t in_fc[2])
 {

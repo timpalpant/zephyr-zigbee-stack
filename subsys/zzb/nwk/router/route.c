@@ -197,12 +197,8 @@ static uint16_t random_router(struct zzb_node *node, uint16_t except)
 	return addr;
 }
 
-/*
- * Sends a network status about addr to dst, whose frame is lost or whose many-to-one route has
- * failed. Without a route the command goes to the neighbor fallback.
- */
-static void send_status(struct zzb_node *node, uint8_t code, uint16_t dst, uint16_t addr,
-			uint16_t fallback)
+void zzb_nwk_send_status(struct zzb_node *node, const struct zzb_nwk_cmd *cmd, uint16_t dst,
+			 uint16_t fallback)
 {
 	struct zzb_nwk_hdr hdr = {
 		.type = ZZB_NWK_FRAME_CMD,
@@ -211,10 +207,6 @@ static void send_status(struct zzb_node *node, uint8_t code, uint16_t dst, uint1
 		.radius = ZZB_NWK_DEFAULT_RADIUS,
 		.dst_ext = zzb_nwk_ext_addr(node, dst),
 	};
-	const struct zzb_nwk_cmd cmd = {
-		.id = ZZB_NWK_CMD_NWK_STATUS,
-		.nwk_status = {.code = code, .has_addr = true, .addr = addr},
-	};
 	struct net_buf *buf;
 	int err;
 
@@ -222,7 +214,7 @@ static void send_status(struct zzb_node *node, uint8_t code, uint16_t dst, uint1
 		hdr.flags |= ZZB_NWK_DST_IEEE;
 	}
 
-	buf = zzb_nwk_cmd_buf(&hdr, &cmd);
+	buf = zzb_nwk_cmd_buf(&hdr, cmd);
 	if (buf == NULL) {
 		return;
 	}
@@ -236,6 +228,18 @@ static void send_status(struct zzb_node *node, uint8_t code, uint16_t dst, uint1
 	if (err) {
 		net_buf_unref(buf);
 	}
+}
+
+/* Reports a failure of routing to addr */
+static void send_status(struct zzb_node *node, uint8_t code, uint16_t dst, uint16_t addr,
+			uint16_t fallback)
+{
+	const struct zzb_nwk_cmd cmd = {
+		.id = ZZB_NWK_CMD_NWK_STATUS,
+		.nwk_status = {.code = code, .has_addr = true, .addr = addr},
+	};
+
+	zzb_nwk_send_status(node, &cmd, dst, fallback);
 }
 
 /* Reports that the frame with the metadata meta has not reached the next hop or has none */

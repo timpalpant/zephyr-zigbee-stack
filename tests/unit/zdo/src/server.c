@@ -158,6 +158,9 @@ ZTEST(zzb_zdo_server, test_device_annce)
 
 	receive(DEVICE_ANNCE, 0xfffd, annce, sizeof(annce));
 	zassert_equal(zzb_nlme_set_addr_map_fake.call_count, 0);
+	zassert_equal(zzb_nwk_verify_addr_fake.call_count, 1);
+	zassert_equal(zzb_nwk_verify_addr_fake.arg1_val, 0x4422);
+	zassert_equal(zzb_nwk_verify_addr_fake.arg2_val, 0x0807060504030201ULL);
 
 	zzb_nwk_addr_map_find_fake.return_val = 0;
 	receive(DEVICE_ANNCE, 0xfffd, annce, sizeof(annce));
@@ -168,6 +171,7 @@ ZTEST(zzb_zdo_server, test_device_annce)
 	/* Without the capability octet */
 	receive(DEVICE_ANNCE, 0xfffd, annce, sizeof(annce) - 1);
 	zassert_equal(zzb_nlme_set_addr_map_fake.call_count, 1);
+	zassert_equal(zzb_nwk_verify_addr_fake.call_count, 2);
 	zassert_equal(zzb_apsde_data_req_fake.call_count, 0);
 }
 

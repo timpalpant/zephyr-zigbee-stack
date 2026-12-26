@@ -380,6 +380,10 @@ static void rx_cmd(struct zzb_node *node, struct net_buf *buf, const struct zzb_
 	struct zzb_nwk_cmd cmd;
 	int len = zzb_nwk_cmd_parse(buf->data, buf->len, &cmd);
 
+	if (len == -ENOTSUP && node->nwk.op == ZZB_NWK_OP_NONE) {
+		zzb_nwk_unknown_cmd(node, hdr, buf->data[0], mac_src);
+	}
+
 	if (len < 0 || (node->nwk.op == ZZB_NWK_OP_REJOIN && cmd.id != ZZB_NWK_CMD_REJOIN_RSP)) {
 		net_buf_unref(buf);
 		return;

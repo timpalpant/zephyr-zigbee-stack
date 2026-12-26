@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
 #include <errno.h>
+#include <zephyr/kernel.h>
 
 #include "common/buf.h"
 #include "common/node.h"
@@ -25,6 +26,11 @@ bool zzb_nwk_router_cmd(struct zzb_node *node, struct net_buf *buf, const struct
 		zzb_nwk_rrep_rx(node, cmd, mac_src);
 		return true;
 	case ZZB_NWK_CMD_NWK_STATUS:
+		if (node->nwk.started && cmd->nwk_status.code == ZZB_NWK_CODE_ADDR_CONFLICT) {
+			zzb_nwk_conflict_rx(node, cmd->nwk_status.addr);
+			return true;
+		}
+
 		zzb_nwk_route_status_rx(node, cmd);
 		return false;
 	default:
@@ -54,7 +60,16 @@ static bool rx_broadcast(struct zzb_node *node, const struct net_buf *buf,
 		return false;
 	}
 
-	if (err || hdr->src == node->nwk.nib.short_addr) {
+	if (err) {
+		return false;
+	}
+
+	if (hdr->src == node->nwk.nib.short_addr) {
+		/* R22 3.6.1.9.2: an earlier broadcast of the node can still arrive after a restart */
+		if (k_uptime_get() - node->nwk.started_at >= ZZB_NWK_BROADCAST_DELIVERY_MS) {
+			zzb_nwk_conflict_detected(node, hdr->src);
+		}
+
 		return false;
 	}
 
@@ -72,6 +87,13 @@ bool zzb_nwk_router_rx(struct zzb_node *node, struct net_buf *buf,
 {
 	const struct zzb_mac_addr *src = &zzb_frame_meta(buf)->src;
 	uint16_t mac_src = src->mode == ZZB_MAC_ADDR_SHORT ? src->short_addr : 0xffff;
+
+	/* The parent gives a device that rejoins an address without a conflict */
+	if ((hdr->flags & ZZB_NWK_SRC_IEEE) &&
+	    !zzb_nwk_is_cmd(buf, hdr, hdr_len, ZZB_NWK_CMD_REJOIN_REQ) &&
+	    !zzb_nwk_check_addr(node, hdr->src, hdr->src_ext) && zzb_nwk_is_group(hdr)) {
+		return false;
+	}
 
 	/* The link status has one hop, and the route request its own table */
 	if (zzb_nwk_is_cmd(buf, hdr, hdr_len, ZZB_NWK_CMD_LINK_STATUS) ||

@@ -45,6 +45,7 @@ zephyr_library_sources_ifdef(CONFIG_ZZB_NWK
 if(CONFIG_ZZB_ROUTER_CAPABLE AND CONFIG_ZZB_NWK)
   zephyr_library_sources(
     nwk/router/addr_alloc.c
+    nwk/router/addr_conflict.c
     nwk/router/aging.c
     nwk/router/bcast.c
     nwk/router/child.c

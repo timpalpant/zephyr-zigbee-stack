@@ -94,6 +94,7 @@ enum zzb_nwk_status_code {
 	ZZB_NWK_CODE_MANY_TO_ONE_FAILURE = 0x0c,
 	ZZB_NWK_CODE_ADDR_CONFLICT = 0x0d,
 	ZZB_NWK_CODE_ADDR_UPDATE = 0x10,
+	ZZB_NWK_CODE_UNKNOWN_CMD = 0x13,
 };
 
 /* Entry of nwkSecurityMaterialSet */
@@ -308,8 +309,9 @@ struct zzb_nwk {
 	int64_t fast_poll_end;
 	uint8_t poll_holds;
 	struct zzb_nwk_btr btt[CONFIG_ZZB_NWK_BTT_COUNT];
-	/* NLME-START-ROUTER.request has started the node */
+	/* NLME-START-ROUTER.request has started the node, at the uptime started_at */
 	bool started;
+	int64_t started_at;
 	/* The sender of the current frame, verified by a router that has no entry for it */
 	struct zzb_nwk_neighbor stranger;
 	/* Removes children whose timeout has ended */
@@ -673,6 +675,16 @@ void zzb_nwk_parent_tx_status(struct zzb_node *node, enum zzb_mac_status status)
  * destination IEEE address (R22 3.6.1.9.2)
  */
 bool zzb_nwk_addr_conflict(struct zzb_node *node, const struct zzb_nwk_hdr *hdr);
+
+/*
+ * Compares a network address and an IEEE address of Device_annce with the node and its neighbors
+ * (R22 3.6.1.9.2). Resolves a conflict, and otherwise applies a new address of a neighbor.
+ */
+void zzb_nwk_verify_addr(struct zzb_node *node, uint16_t short_addr, uint64_t ext_addr);
+
+/* Answers the unicast command id, which is not known, with a network status (R22 3.6.13) */
+void zzb_nwk_unknown_cmd(struct zzb_node *node, const struct zzb_nwk_hdr *hdr, uint8_t id,
+			 uint16_t mac_src);
 
 /* Handles a received network status command */
 void zzb_nwk_status_rx(struct zzb_node *node, const struct zzb_nwk_hdr *hdr,

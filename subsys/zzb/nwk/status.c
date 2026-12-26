@@ -5,6 +5,7 @@
 #include "common/node.h"
 #include "nwk/frame.h"
 #include "nwk/nwk.h"
+#include "nwk/router/router.h"
 
 void zzb_nwk_parent_link_failure(struct zzb_node *node)
 {
@@ -58,20 +59,104 @@ static void send_conflict(struct zzb_node *node, uint16_t addr)
 	}
 }
 
-bool zzb_nwk_addr_conflict(struct zzb_node *node, const struct zzb_nwk_hdr *hdr)
+static bool has_routes(const struct zzb_node *node)
 {
-	const struct zzb_nwk *nwk = &node->nwk;
-	uint16_t addr = nwk->nib.short_addr;
+	return IS_ENABLED(CONFIG_ZZB_ROUTER_CAPABLE) && node->nwk.started;
+}
 
-	if (nwk->nib.ext_pan_id == 0 || nwk->op != ZZB_NWK_OP_NONE || hdr->dst != addr ||
-	    !(hdr->flags & ZZB_NWK_DST_IEEE) || hdr->dst_ext == node->eui64) {
-		return false;
+/* Another device has the address of the node */
+static void own_conflict(struct zzb_node *node)
+{
+	uint16_t addr = node->nwk.nib.short_addr;
+
+	if (has_routes(node)) {
+		zzb_nwk_conflict_detected(node, addr);
+		return;
 	}
 
 	/* BDB rejoins to obtain a new address */
 	send_conflict(node, addr);
 	zzb_nlme_nwk_status_ind(node, ZZB_NWK_CODE_ADDR_CONFLICT, addr);
+}
+
+/* A neighbor has another address: an end device then has another parent */
+static void update_neighbor(struct zzb_node *node, struct zzb_nwk_neighbor *nb, uint16_t short_addr)
+{
+	if (has_routes(node) && zzb_nwk_is_ed_child(node, nb->short_addr)) {
+		zzb_nwk_child_remove(node, nb);
+		return;
+	}
+
+	nb->short_addr = short_addr;
+	zzb_nwk_save(node);
+	if (has_routes(node)) {
+		zzb_nwk_router_save(node);
+	}
+}
+
+void zzb_nwk_verify_addr(struct zzb_node *node, uint16_t short_addr, uint64_t ext_addr)
+{
+	struct zzb_nwk_neighbor *nb = zzb_nwk_neighbor_find_ext(node, ext_addr);
+
+	if (node->nwk.nib.ext_pan_id == 0 || node->nwk.op != ZZB_NWK_OP_NONE || ext_addr == 0 ||
+	    ext_addr == node->eui64) {
+		return;
+	}
+
+	if (has_routes(node) && !zzb_nwk_check_addr(node, short_addr, ext_addr)) {
+		return;
+	}
+
+	if (short_addr == node->nwk.nib.short_addr) {
+		own_conflict(node);
+		return;
+	}
+
+	if (nb != NULL && nb->relationship != ZZB_NWK_REL_NONE && nb->short_addr != short_addr) {
+		update_neighbor(node, nb, short_addr);
+	}
+}
+
+bool zzb_nwk_addr_conflict(struct zzb_node *node, const struct zzb_nwk_hdr *hdr)
+{
+	const struct zzb_nwk *nwk = &node->nwk;
+
+	if (nwk->nib.ext_pan_id == 0 || nwk->op != ZZB_NWK_OP_NONE ||
+	    hdr->dst != nwk->nib.short_addr ||
+	    !(hdr->flags & ZZB_NWK_DST_IEEE) || hdr->dst_ext == node->eui64) {
+		return false;
+	}
+
+	own_conflict(node);
 	return true;
+}
+
+void zzb_nwk_unknown_cmd(struct zzb_node *node, const struct zzb_nwk_hdr *hdr, uint8_t id,
+			 uint16_t mac_src)
+{
+	const struct zzb_nwk_neighbor *parent = zzb_nwk_neighbor_parent(node);
+	const struct zzb_nwk_cmd cmd = {
+		.id = ZZB_NWK_CMD_NWK_STATUS,
+		.nwk_status = {.code = ZZB_NWK_CODE_UNKNOWN_CMD, .cmd_id = id},
+	};
+	struct zzb_nwk_hdr rsp = {
+		.flags = ZZB_NWK_SECURITY | ZZB_NWK_SRC_IEEE,
+		.dst = hdr->src,
+		.radius = ZZB_NWK_DEFAULT_RADIUS,
+	};
+
+	if (hdr->dst != node->nwk.nib.short_addr || !(hdr->flags & ZZB_NWK_SECURITY)) {
+		return;
+	}
+
+	if (has_routes(node)) {
+		zzb_nwk_send_status(node, &cmd, hdr->src, mac_src);
+		return;
+	}
+
+	if (parent != NULL) {
+		zzb_nwk_send_cmd(node, &rsp, &cmd, parent->short_addr, true);
+	}
 }
 
 void zzb_nwk_status_rx(struct zzb_node *node, const struct zzb_nwk_hdr *hdr,

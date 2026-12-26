@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
 #include <errno.h>
+#include <inttypes.h>
+#include <stdio.h>
 #include <string.h>
 #include <zephyr/net_buf.h>
 
@@ -80,6 +82,19 @@ static struct zzb_nwk_neighbor *rejoin_candidate(struct zzb_node *node, struct n
 	return nb;
 }
 
+/* Whether CONFIG_ZZB_TEST_NEIGHBORS is empty or lists the device */
+static bool is_heard(uint64_t ext_addr)
+{
+	char digits[17];
+
+	if (sizeof(CONFIG_ZZB_TEST_NEIGHBORS) == 1) {
+		return true;
+	}
+
+	snprintf(digits, sizeof(digits), "%016" PRIx64, ext_addr);
+	return strstr(CONFIG_ZZB_TEST_NEIGHBORS, digits) != NULL;
+}
+
 int zzb_nwk_unsecure(struct zzb_node *node, struct net_buf *buf, size_t hdr_len)
 {
 	struct zzb_nib *nib = &node->nwk.nib;
@@ -97,6 +112,10 @@ int zzb_nwk_unsecure(struct zzb_node *node, struct net_buf *buf, size_t hdr_len)
 
 	if (aux.key_id != ZZB_SEC_KEY_NWK || !aux.ext_nonce) {
 		return -EINVAL;
+	}
+
+	if (!is_heard(aux.src_addr)) {
+		return -ENOENT;
 	}
 
 	slot = zzb_nwk_key_slot(nib, aux.key_seq);

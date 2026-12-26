@@ -286,6 +286,14 @@ config ZZB_NEIGHBOR_COUNT
 	default 32 if ZZB_ROUTER_CAPABLE
 	default 16
 
+config ZZB_TEST_NEIGHBORS
+	string "Devices that the node hears, for tests"
+	help
+	  EUI-64s of 16 lower case hexadecimal digits, separated by commas. The
+	  node drops the secured NWK frames of every other neighbor, so routers
+	  that are all in range of each other form the topology of a test. The
+	  node hears every device when the string is empty.
+
 config ZZB_NWK_NETWORK_COUNT
 	int "Networks reported by a network discovery"
 	default 8

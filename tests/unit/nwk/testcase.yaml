@@ -11,3 +11,10 @@ tests:
       - native_sim/native/64
     extra_configs:
       - CONFIG_ZZB_ROUTER_CAPABLE=y
+  # The nodes hear each other and no other device
+  zzb.unit.nwk.test_neighbors:
+    platform_allow:
+      - native_sim
+      - native_sim/native/64
+    extra_configs:
+      - CONFIG_ZZB_TEST_NEIGHBORS="0011223344556677,00124b001e17efa8"

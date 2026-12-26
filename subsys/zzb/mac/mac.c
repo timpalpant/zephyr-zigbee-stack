@@ -235,6 +235,11 @@ bool zzb_mac_same_addr(const struct zzb_mac_addr *a, const struct zzb_mac_addr *
 					   : a->short_addr == b->short_addr;
 }
 
+static bool is_broadcast(const struct zzb_mac_addr *addr)
+{
+	return addr->mode == ZZB_MAC_ADDR_SHORT && addr->short_addr == 0xffff;
+}
+
 void zzb_radio_rx(struct zzb_radio_port *port, struct net_buf *buf)
 {
 	struct zzb_node *node = CONTAINER_OF(port, struct zzb_node, port);
@@ -258,7 +263,7 @@ void zzb_radio_rx(struct zzb_radio_port *port, struct net_buf *buf)
 	}
 
 	if (node->mac.op == ZZB_MAC_OP_POLL_RX && hdr.type == ZZB_MAC_FRAME_DATA &&
-	    zzb_mac_same_addr(&hdr.src, &node->mac.coord)) {
+	    zzb_mac_same_addr(&hdr.src, &node->mac.coord) && !is_broadcast(&hdr.dst)) {
 		zzb_mac_poll_rx(node, buf);
 		return;
 	}

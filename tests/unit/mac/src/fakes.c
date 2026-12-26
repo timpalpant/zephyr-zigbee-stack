@@ -27,7 +27,15 @@ FAKE_VALUE_FUNC(int, radio_tx, const struct device *, enum ieee802154_tx_mode, s
 		struct net_buf *);
 FAKE_VALUE_FUNC(int, radio_configure, const struct device *, enum ieee802154_config_type,
 		const struct ieee802154_config *);
-DEFINE_FAKE_VOID_FUNC(zzb_mcps_data_conf, struct zzb_node *, uint8_t, enum zzb_mac_status);
+DEFINE_FAKE_VOID_FUNC(mcps_data_conf, struct zzb_node *, uint8_t, enum zzb_mac_status);
+
+/* The metadata ends with the confirm, so the fake takes the handle */
+void zzb_mcps_data_conf(struct zzb_node *node, const struct zzb_frame_meta *meta,
+			enum zzb_mac_status status)
+{
+	mcps_data_conf(node, meta->handle, status);
+}
+
 DEFINE_FAKE_VOID_FUNC(zzb_mcps_data_ind, struct zzb_node *, struct net_buf *);
 DEFINE_FAKE_VOID_FUNC(zzb_mlme_scan_conf, struct zzb_node *, enum zzb_mac_status);
 DEFINE_FAKE_VOID_FUNC(zzb_mlme_poll_conf, struct zzb_node *, enum zzb_mac_status);
@@ -250,7 +258,7 @@ static void reset_fakes(void)
 	RESET_FAKE(radio_filter);
 	RESET_FAKE(radio_tx);
 	RESET_FAKE(radio_configure);
-	RESET_FAKE(zzb_mcps_data_conf);
+	RESET_FAKE(mcps_data_conf);
 	RESET_FAKE(zzb_mcps_data_ind);
 	RESET_FAKE(zzb_mlme_scan_conf);
 	RESET_FAKE(zzb_mlme_poll_conf);

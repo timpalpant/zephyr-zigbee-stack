@@ -140,8 +140,9 @@ void zzb_mlme_comm_status_ind(struct zzb_node *node, uint64_t ext_addr, enum zzb
 /* Defined by NWK. A data request of short_addr; waiting tells whether a frame waits for it. */
 void zzb_mlme_poll_ind(struct zzb_node *node, uint16_t short_addr, bool waiting);
 
-/* Defined by NWK */
-void zzb_mcps_data_conf(struct zzb_node *node, uint8_t handle, enum zzb_mac_status status);
+/* Defined by NWK. meta is the metadata of the frame, whose buffer is free. */
+void zzb_mcps_data_conf(struct zzb_node *node, const struct zzb_frame_meta *meta,
+			enum zzb_mac_status status);
 
 /* Defined by NWK. buf holds the MSDU, and its metadata the addresses, flags, LQI and RSSI. */
 void zzb_mcps_data_ind(struct zzb_node *node, struct net_buf *buf);

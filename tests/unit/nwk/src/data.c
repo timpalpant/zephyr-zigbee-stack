@@ -181,7 +181,7 @@ ZTEST(zzb_nwk_data, test_errors_are_returned)
 
 ZTEST(zzb_nwk_data, test_confirm)
 {
-	zzb_mcps_data_conf(child, HANDLE, ZZB_MAC_STATUS_NO_ACK);
+	mcps_data_conf(child, HANDLE, ZZB_MAC_STATUS_NO_ACK);
 
 	zassert_equal(zzb_nlde_data_conf_fake.call_count, 1);
 	zassert_equal_ptr(zzb_nlde_data_conf_fake.arg0_val, child);
@@ -189,7 +189,7 @@ ZTEST(zzb_nwk_data, test_confirm)
 	zassert_equal(zzb_nlde_data_conf_fake.arg2_val, ZZB_MAC_STATUS_NO_ACK);
 
 	/* The confirm of a NWK command frame stays in NWK */
-	zzb_mcps_data_conf(child, 0xf0 | ZZB_NWK_CMD_ED_TIMEOUT_REQ, ZZB_MAC_STATUS_SUCCESS);
+	mcps_data_conf(child, 0xf0 | ZZB_NWK_CMD_ED_TIMEOUT_REQ, ZZB_MAC_STATUS_SUCCESS);
 	zassert_equal(zzb_nlde_data_conf_fake.call_count, 1);
 }
 

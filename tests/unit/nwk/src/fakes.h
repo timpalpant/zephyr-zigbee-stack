@@ -52,7 +52,7 @@ struct frame_copy {
 };
 
 /* By default the zzb_mcps_data_req() fake takes the buffer and copies the frame here */
-extern struct frame_copy sent[8];
+extern struct frame_copy sent[16];
 extern struct frame_copy data_ind;
 
 /* Coordinator of the last MLME-ASSOCIATE.request and MLME-POLL.request */
@@ -107,6 +107,9 @@ void pair_nodes(struct zzb_node *child, struct zzb_node *parent);
 /* MAC flags of the frames that receive() and receive_frame() pass; reset_fakes() clears them */
 extern uint8_t receive_flags;
 
+/* RSSI of these frames; reset_fakes() sets -60 dBm */
+extern int8_t receive_rssi;
+
 /* Passes frame to node as MCPS-DATA.indication from the MAC source address src */
 void receive(struct zzb_node *node, const uint8_t *frame, size_t len, uint16_t src);
 
@@ -118,6 +121,9 @@ void receive_frame(struct zzb_node *node, struct zzb_node *sender, const struct 
 		   const uint8_t *payload, size_t len);
 void receive_cmd(struct zzb_node *node, struct zzb_node *sender, const struct zzb_nwk_hdr *hdr,
 		 const struct zzb_nwk_cmd *cmd);
+
+/* Passes MCPS-DATA.confirm of a frame with handle to node */
+void mcps_data_conf(struct zzb_node *node, uint8_t handle, enum zzb_mac_status status);
 
 /* Passes a beacon from short_addr in PAN pan_id as MLME-BEACON-NOTIFY.indication */
 void notify_beacon(struct zzb_node *node, const struct zzb_nwk_beacon *beacon, uint16_t pan_id,

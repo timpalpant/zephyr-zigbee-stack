@@ -46,11 +46,12 @@ DEFINE_FAKE_VOID_FUNC(zzb_nlme_join_ind, struct zzb_node *, uint16_t, uint64_t, 
 
 const uint8_t test_key[ZZB_SEC_KEY_LEN] = {0x01, 0x02, 0x03};
 
-struct frame_copy sent[8];
+struct frame_copy sent[16];
 struct frame_copy data_ind;
 struct zzb_mac_addr assoc_coord;
 struct zzb_mac_addr poll_coord;
 uint8_t receive_flags;
+int8_t receive_rssi;
 
 static void copy_frame(struct frame_copy *copy, struct net_buf *buf)
 {
@@ -134,6 +135,7 @@ void reset_fakes(void)
 	RESET_FAKE(zzb_nlme_join_ind);
 	FFF_RESET_HISTORY();
 	receive_flags = 0;
+	receive_rssi = -60;
 
 	zzb_mcps_data_req_fake.custom_fake = mcps_data_req_take;
 	zzb_nlde_data_ind_fake.custom_fake = nlde_data_ind_take;
@@ -246,6 +248,7 @@ static void deliver(struct zzb_node *node, struct net_buf *buf, uint16_t src)
 	};
 	meta->lqi = 200;
 	meta->flags = receive_flags;
+	meta->rssi = receive_rssi;
 	zzb_mcps_data_ind(node, buf);
 }
 
@@ -281,6 +284,13 @@ void receive_cmd(struct zzb_node *node, struct zzb_node *sender, const struct zz
 	uint8_t payload[ZZB_BUF_SIZE];
 
 	receive_frame(node, sender, hdr, payload, zzb_nwk_cmd_write(cmd, payload));
+}
+
+void mcps_data_conf(struct zzb_node *node, uint8_t handle, enum zzb_mac_status status)
+{
+	const struct zzb_frame_meta meta = {.handle = handle};
+
+	zzb_mcps_data_conf(node, &meta, status);
 }
 
 void notify_beacon(struct zzb_node *node, const struct zzb_nwk_beacon *beacon, uint16_t pan_id,

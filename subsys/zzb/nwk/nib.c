@@ -156,6 +156,10 @@ static int load_parent(struct zzb_node *node, const uint8_t *p)
 	parent->beacon.update_id = nib->update_id;
 	parent->pan_id = nib->pan_id;
 	parent->channel = nib->channel;
+	if (IS_ENABLED(CONFIG_ZZB_ROUTER_CAPABLE)) {
+		zzb_nwk_link_assume(parent);
+	}
+
 	return 0;
 }
 

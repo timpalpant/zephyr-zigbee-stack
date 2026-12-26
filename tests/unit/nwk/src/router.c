@@ -40,9 +40,11 @@ static void reset_calls(void)
 	zzb_mlme_set_beacon_payload_fake.custom_fake = beacon_copy;
 }
 
+/* The link status frames have a suite of their own */
 static void start(void)
 {
 	zassert_ok(zzb_nlme_start_router_req(router));
+	k_work_cancel_delayable(&router->nwk.link_timer);
 }
 
 /* Associates ext_addr, which takes its response, and returns its entry */
@@ -789,7 +791,7 @@ ZTEST(zzb_nwk_router, test_router_leaves_by_broadcast)
 	zassert_equal(sent[0].meta.dst.short_addr, 0xffff);
 	zassert_equal(sent[0].meta.flags, 0);
 
-	zzb_mcps_data_conf(router, sent[0].meta.handle, ZZB_MAC_STATUS_SUCCESS);
+	mcps_data_conf(router, sent[0].meta.handle, ZZB_MAC_STATUS_SUCCESS);
 	zassert_equal(zzb_nlme_leave_conf_fake.call_count, 1);
 	zassert_equal(zzb_mac_stop_parent_fake.call_count, 1);
 }
@@ -852,7 +854,7 @@ ZTEST(zzb_nwk_router, test_leave_request_from_a_neighbor)
 
 	receive_leave(CHILD_SHORT, ZZB_NWK_LEAVE_REQUEST);
 	zassert_equal(zzb_mcps_data_req_fake.call_count, 1);
-	zzb_mcps_data_conf(router, sent[0].meta.handle, ZZB_MAC_STATUS_SUCCESS);
+	mcps_data_conf(router, sent[0].meta.handle, ZZB_MAC_STATUS_SUCCESS);
 	zassert_equal(zzb_nlme_leave_ind_fake.call_count, 1);
 	zassert_equal(zzb_nlme_leave_ind_fake.arg1_val, 0);
 }
@@ -866,7 +868,7 @@ ZTEST(zzb_nwk_router, test_no_end_device_duties)
 	zassert_equal(zzb_mcps_data_req_fake.call_count, 0, "End Device Timeout Request");
 
 	for (int i = 0; i < CONFIG_ZZB_NWK_PARENT_FAILURES; i++) {
-		zzb_mcps_data_conf(router, HANDLE, ZZB_MAC_STATUS_NO_ACK);
+		mcps_data_conf(router, HANDLE, ZZB_MAC_STATUS_NO_ACK);
 	}
 
 	zassert_equal(zzb_nlme_nwk_status_ind_fake.call_count, 0);

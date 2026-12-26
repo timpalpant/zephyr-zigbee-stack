@@ -102,6 +102,10 @@ static void add_router(struct zzb_node *node, const struct zzb_nwk_beacon *beaco
 	nb->device_type = (superframe & ZZB_MAC_SF_PAN_COORD) ? ZZB_NWK_DEVICE_COORDINATOR
 							      : ZZB_NWK_DEVICE_ROUTER;
 	nb->lqi = meta->lqi;
+	if (IS_ENABLED(CONFIG_ZZB_ROUTER_CAPABLE)) {
+		zzb_nwk_link_rssi(nb, meta->rssi);
+	}
+
 	nb->beacon = *beacon;
 	nb->pan_id = meta->src.pan_id;
 	nb->channel = channel;
@@ -275,6 +279,10 @@ void zzb_nwk_become_child(struct zzb_node *node, struct zzb_nwk_neighbor *parent
 	}
 
 	parent->relationship = ZZB_NWK_REL_PARENT;
+	if (IS_ENABLED(CONFIG_ZZB_ROUTER_CAPABLE)) {
+		zzb_nwk_link_assume(parent);
+	}
+
 	nib->ext_pan_id = parent->beacon.ext_pan_id;
 	nib->pan_id = parent->pan_id;
 	nib->update_id = parent->beacon.update_id;

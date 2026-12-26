@@ -213,14 +213,14 @@ ZTEST(zzb_nwk_status, test_rejoin_response_from_another_router_is_ignored)
 static void fail_transmissions(int count)
 {
 	for (int i = 0; i < count; i++) {
-		zzb_mcps_data_conf(child, HANDLE, ZZB_MAC_STATUS_NO_ACK);
+		mcps_data_conf(child, HANDLE, ZZB_MAC_STATUS_NO_ACK);
 	}
 }
 
 ZTEST(zzb_nwk_status, test_parent_link_failure_after_failed_transmissions)
 {
 	fail_transmissions(CONFIG_ZZB_NWK_PARENT_FAILURES - 1);
-	zzb_mcps_data_conf(child, HANDLE, ZZB_MAC_STATUS_CHANNEL_ACCESS_FAILURE);
+	mcps_data_conf(child, HANDLE, ZZB_MAC_STATUS_CHANNEL_ACCESS_FAILURE);
 	zassert_equal(zzb_nlme_nwk_status_ind_fake.call_count, 0);
 
 	fail_transmissions(1);
@@ -238,7 +238,7 @@ ZTEST(zzb_nwk_status, test_parent_link_failure_after_failed_transmissions)
 ZTEST(zzb_nwk_status, test_successful_transmission_resets_the_count)
 {
 	fail_transmissions(CONFIG_ZZB_NWK_PARENT_FAILURES - 1);
-	zzb_mcps_data_conf(child, 0xf0 | ZZB_NWK_CMD_ED_TIMEOUT_REQ, ZZB_MAC_STATUS_SUCCESS);
+	mcps_data_conf(child, 0xf0 | ZZB_NWK_CMD_ED_TIMEOUT_REQ, ZZB_MAC_STATUS_SUCCESS);
 	fail_transmissions(CONFIG_ZZB_NWK_PARENT_FAILURES - 1);
 	zzb_mlme_poll_conf(child, ZZB_MAC_STATUS_NO_DATA);
 	fail_transmissions(CONFIG_ZZB_NWK_PARENT_FAILURES - 2);

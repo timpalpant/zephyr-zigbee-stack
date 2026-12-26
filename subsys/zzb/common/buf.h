@@ -32,6 +32,9 @@ struct zzb_mac_addr {
 #define ZZB_FRAME_ACK_FPB  BIT(3)
 /* zzb_frame_meta.flags: a frame of the MAC itself, without MCPS-DATA.confirm */
 #define ZZB_FRAME_NO_CONF  BIT(4)
+/* zzb_frame_meta.flags: NWK relays the frame, or the frame has a source route */
+#define ZZB_FRAME_RELAYED  BIT(5)
+#define ZZB_FRAME_SRC_RTE  BIT(6)
 
 struct zzb_frame_meta {
 	struct zzb_mac_addr src;
@@ -40,6 +43,9 @@ struct zzb_frame_meta {
 	uint8_t lqi;
 	int8_t rssi;
 	uint8_t flags;
+	/* The NWK addresses of a unicast frame that is sent */
+	uint16_t nwk_dst;
+	uint16_t nwk_src;
 	/* Uptime in ms at which a frame in the indirect queue expires */
 	uint32_t expires;
 };

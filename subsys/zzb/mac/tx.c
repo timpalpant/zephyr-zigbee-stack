@@ -93,13 +93,12 @@ void zzb_radio_tx_done(struct zzb_radio_port *port, struct net_buf *buf, enum zz
 {
 	struct zzb_node *node = CONTAINER_OF(port, struct zzb_node, port);
 	struct zzb_mac *mac = &node->mac;
-	uint8_t handle = zzb_frame_meta(buf)->handle;
-	uint8_t flags = zzb_frame_meta(buf)->flags;
+	const struct zzb_frame_meta meta = *zzb_frame_meta(buf);
 	struct net_buf *next;
 
 	/* Same frame, same sequence number; an indirect frame is not retried (802.15.4 5.1.6.4.3) */
 	if (status == ZZB_MAC_STATUS_NO_ACK && mac->tx_retries < MAX_FRAME_RETRIES &&
-	    !(flags & ZZB_FRAME_INDIRECT)) {
+	    !(meta.flags & ZZB_FRAME_INDIRECT)) {
 		mac->tx_retries++;
 		zzb_radio_tx(port, buf);
 		return;
@@ -118,11 +117,11 @@ void zzb_radio_tx_done(struct zzb_radio_port *port, struct net_buf *buf, enum zz
 	}
 
 	if (IS_ENABLED(CONFIG_ZZB_ROUTER_CAPABLE) &&
-	    (flags & (ZZB_FRAME_INDIRECT | ZZB_FRAME_NO_CONF))) {
+	    (meta.flags & (ZZB_FRAME_INDIRECT | ZZB_FRAME_NO_CONF))) {
 		zzb_mac_coord_tx_done(node, buf, status);
 		return;
 	}
 
 	net_buf_unref(buf);
-	zzb_mcps_data_conf(node, handle, status);
+	zzb_mcps_data_conf(node, &meta, status);
 }

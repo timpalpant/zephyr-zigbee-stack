@@ -54,7 +54,7 @@ static void check_leave(int i, uint8_t options, enum zzb_mac_status status)
 	zassert_equal(cmd.id, ZZB_NWK_CMD_LEAVE);
 	zassert_equal(cmd.leave_options, options);
 
-	zzb_mcps_data_conf(child, sent[i].meta.handle, status);
+	mcps_data_conf(child, sent[i].meta.handle, status);
 }
 
 static void check_reset(void)

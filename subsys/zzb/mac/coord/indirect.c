@@ -48,7 +48,7 @@ static void finish(struct zzb_node *node, struct net_buf *buf, enum zzb_mac_stat
 		return;
 	}
 
-	zzb_mcps_data_conf(node, meta.handle, status);
+	zzb_mcps_data_conf(node, &meta, status);
 }
 
 static struct net_buf *find_expired(struct zzb_mac_parent *parent)

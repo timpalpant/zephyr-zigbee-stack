@@ -76,7 +76,7 @@ extern struct rx_copy data_ind;
 extern struct rx_copy beacon;
 
 DECLARE_FAKE_VALUE_FUNC(int, radio_start, const struct device *);
-DECLARE_FAKE_VOID_FUNC(zzb_mcps_data_conf, struct zzb_node *, uint8_t, enum zzb_mac_status);
+DECLARE_FAKE_VOID_FUNC(mcps_data_conf, struct zzb_node *, uint8_t, enum zzb_mac_status);
 DECLARE_FAKE_VOID_FUNC(zzb_mcps_data_ind, struct zzb_node *, struct net_buf *);
 DECLARE_FAKE_VOID_FUNC(zzb_mlme_scan_conf, struct zzb_node *, enum zzb_mac_status);
 DECLARE_FAKE_VOID_FUNC(zzb_mlme_poll_conf, struct zzb_node *, enum zzb_mac_status);

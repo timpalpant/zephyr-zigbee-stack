@@ -144,6 +144,13 @@ struct zzb_nwk_neighbor {
 	/* A leave command is on its way to the child */
 	bool leaving;
 	uint8_t lqi;
+	/* Average RSSI in 1/8 dBm; 0 without a measurement */
+	int16_t rssi;
+	/* A router neighbor: Outgoing Cost, and k_uptime_get() at which its link status is too old */
+	uint8_t out_cost;
+	int64_t link_expires;
+	/* Consecutive transmissions without an ACK */
+	uint8_t tx_failures;
 	/* Lowest accepted incoming frame counter per key slot (R22 4.3.1.2 step 6) */
 	uint32_t in_fc[2];
 	/* Network discovery fields (R22 Table 3-64), from the beacon of a router */
@@ -228,6 +235,9 @@ struct zzb_nwk {
 	struct k_work_delayable aging;
 	/* Ends permit joining */
 	struct k_work_delayable permit_timer;
+	/* Sends the link status */
+	struct k_work_delayable link_timer;
+	int64_t link_sent;
 };
 
 /* Clears the NWK state. The NIB has no PAN ID, no network address and a random sequence number. */
@@ -476,6 +486,10 @@ int zzb_nwk_key_slot(const struct zzb_nib *nib, uint8_t seq);
  */
 int zzb_nwk_send(struct zzb_node *node, struct net_buf *buf, struct zzb_nwk_hdr *hdr,
 		 uint16_t mac_dst, bool ack);
+
+/* Sends a frame with the complete header hdr; see zzb_nwk_send() */
+int zzb_nwk_transmit(struct zzb_node *node, struct net_buf *buf, const struct zzb_nwk_hdr *hdr,
+		     uint16_t mac_dst, bool ack);
 
 /* Sends cmd as a command frame with hdr; see zzb_nwk_send(). Returns -ENOBUFS without a buffer. */
 int zzb_nwk_send_cmd(struct zzb_node *node, struct zzb_nwk_hdr *hdr, const struct zzb_nwk_cmd *cmd,

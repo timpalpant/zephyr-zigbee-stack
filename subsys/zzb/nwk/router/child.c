@@ -53,6 +53,7 @@ void zzb_nwk_child_set_capability(struct zzb_node *node, struct zzb_nwk_neighbor
 	child->rx_on_when_idle = capability & ZZB_NWK_CAP_RX_ON_IDLE;
 	child->device_type = (capability & ZZB_NWK_CAP_ROUTER) ? ZZB_NWK_DEVICE_ROUTER
 							       : ZZB_NWK_DEVICE_END_DEVICE;
+	zzb_nwk_link_assume(child);
 	if (!child->rx_on_when_idle) {
 		zzb_mac_add_child(node, child->short_addr);
 	}

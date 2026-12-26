@@ -120,11 +120,11 @@ Every table is accessed through find/add/remove functions. The coordinator can r
 
 ## 7. Buffers
 
-- One frame is one linear `net_buf` from a stack pool; the PSDU is at most 127 bytes. The buffer user data is `struct zzb_frame_meta`: source and destination MAC addresses (addressing mode, PAN ID, short and extended address), MSDU handle, LQI, RSSI and flags (ACK request, indirect transmission, frame pending, frame pending of the ACK that the radio sent, no confirm), and the expiry time of a frame in the indirect queue. `CONFIG_ZZB_BUF_COUNT` defaults to 16, and to 48 with `CONFIG_ZZB_ROUTER_CAPABLE`. Headroom covers the MAC, NWK, auxiliary security and APS headers; the MIC is appended at the tail.
+- One frame is one linear `net_buf` from a stack pool; the PSDU is at most 127 bytes. The buffer user data is `struct zzb_frame_meta`: source and destination MAC addresses (addressing mode, PAN ID, short and extended address), MSDU handle, LQI, RSSI and flags (ACK request, indirect transmission, frame pending, frame pending of the ACK that the radio sent, no confirm, relayed, source route), the NWK addresses of a transmitted frame, and the expiry time of a frame in the indirect queue. `CONFIG_ZZB_BUF_COUNT` defaults to 16, and to 48 with `CONFIG_ZZB_ROUTER_CAPABLE`. Headroom covers the MAC, NWK, auxiliary security and APS headers; the MIC is appended at the tail.
 - RX: the radio port copies the PSDU out of the driver `net_pkt` and releases the `net_pkt` immediately, returning it to the driver RX pool.
 - TX: each radio port embeds a zeroed `struct net_pkt` that is not taken from the `net_pkt` slab, and passes it to every `tx()` with the stack buffer as the fragment. The drivers read the frame from the fragment and only control block flags from the packet.
 - Ownership: a request returning a negative error leaves the buffer with the caller. A request returning 0 takes the buffer and produces exactly one confirm. An indication passes the buffer to the upper layer.
-- MCPS-DATA.request returns `-EMSGSIZE` when the headroom is shorter than the MAC header it writes, at most `ZZB_MAC_HDR_MAX_LEN` (23) bytes, or the frame is longer than 125 bytes (aMaxPHYPacketSize without the FCS). MCPS-DATA.confirm carries the MSDU handle, and the MAC releases the buffer.
+- MCPS-DATA.request returns `-EMSGSIZE` when the headroom is shorter than the MAC header it writes, at most `ZZB_MAC_HDR_MAX_LEN` (23) bytes, or the frame is longer than 125 bytes (aMaxPHYPacketSize without the FCS). MCPS-DATA.confirm carries the metadata of the frame, which holds the MSDU handle and the addresses, and the MAC releases the buffer.
 - NWK frames have short MAC addresses with PAN ID compression, so NWK reserves `ZZB_MAC_DATA_HDR_LEN` (9) bytes for the MAC header. `ZZB_NLDE_HEADROOM` is 9 + 8 (NWK header of a data frame) + 14 (auxiliary header) = 31 bytes. `ZZB_APSDE_HEADROOM` adds 9 (APS header with a group address) and 13 (auxiliary header with the extended nonce); APS checks the headroom the frame actually needs. The tailroom holds two MICs, 8 bytes. An ASDU can reach 82 bytes with NWK security and 65 with APS security, the limits of a 125-byte frame.
 - APS retransmissions of a secured frame use a higher frame counter than the original (R22 2.2.8.4.4). APS keeps the plaintext and secures a new copy per attempt. MAC retries resend the same MAC frame.
 - The MIC is computed with security level 5 in the auxiliary header, then the level field is set to 0 on air. The receiver sets it back to 5 before verification (R22 4.3.1.1 step 8, 4.4.1.1 step 10). A unit test with a captured frame covers this.
@@ -253,6 +253,7 @@ The 2011 text of the macMaxFrameTotalWaitTime formula has 2^macMinBE in its seco
 - NLME-GET: `zzb_nlme_get_short_addr()`, `zzb_nlme_get_ext_pan_id()` and `zzb_nlme_get_capability()` give ZDO nwkNetworkAddress, nwkExtendedPANID and nwkCapabilityInformation.
 - `zzb_nwk_key_pending(node)` tells APS whether the network key is pending, the joined and unauthorized state of R22 4.4.1.2.
 - A neighbor table entry holds the extended address, network address, device type, relationship, LQI and two incoming frame counters, one per key slot (R22 4.3.1.2 bounds the counters by the number of keys times the number of neighbors). The discovery fields of R22 Table 3-64 are the parsed beacon payload (`struct zzb_nwk_beacon`), the PAN ID, the channel, permit joining and potential parent. The device type is coordinator when the beacon has the PAN Coordinator bit of the Superframe Specification set, otherwise router. RxOnWhenIdle and the capability describe children. A child also has its device timeout and the time at its end. The table has `CONFIG_ZZB_NEIGHBOR_COUNT` entries (default 16, or 32 with `CONFIG_ZZB_ROUTER_CAPABLE`); add returns NULL when it is full.
+- The entry of a router neighbor also holds the average RSSI, the outgoing cost and the time at which its link status is too old (Link status below).
 - `zzb_nwk_neighbor_find_short()` skips entries with relationship none, which come from beacons, so the next hop of NLDE-DATA and the LQI update use only the parent and children.
 
 ### Address map
@@ -282,7 +283,7 @@ Two functions secure and unsecure in place a buffer whose data starts at the NWK
 
 ### Command frames
 
-- NWK command frames are sent through the same function as NLDE-DATA frames. Their MSDU handle is 0xf0 | command identifier; `zzb_mcps_data_conf()` passes other handles to `zzb_nlde_data_conf()`. Command frames have discover route 0 (R22 3.3.1.1.3), the source IEEE address, and the destination IEEE address when it is known.
+- NWK command frames are sent through the same function as NLDE-DATA frames. Their MSDU handle is 0xf0 | command identifier; `zzb_mcps_data_conf(node, meta, status)` passes other handles to `zzb_nlde_data_conf()`. Command frames have discover route 0 (R22 3.3.1.1.3), the source IEEE address, and the destination IEEE address when it is known.
 - An end device handles the rejoin response, leave, End Device Timeout Response and network status commands and drops the others. The network status reply 0x13 to an unknown unicast command (R22 3.6.13) comes with the router (milestone 20); R21 devices do not send it either.
 
 ### Unsecured frames
@@ -376,6 +377,18 @@ While the node has a parent and no NLME procedure runs, NO_ACK in MCPS-DATA.conf
 - `zzb_nlme_remove_child_req(node, ext_addr, rejoin)` is NLME-LEAVE.request for a child: it sends a leave command with request. `zzb_nlme_child_leave_ind(node, short_addr, ext_addr, rejoin)` follows when the child announces its leave, or after 10 s, longer than macTransactionPersistenceTime, when it does not. An unauthenticated child is removed at once without a command, since it cannot decrypt one (R22 3.6.1.10.2).
 - A router announces its own leave as a MAC broadcast without ACK and does not ask its children to leave; they lose the ACKs of the router and rejoin. A router obeys a leave request that any neighbor sends to its address (R22 3.6.1.10.3.1). When the parent leaves, its entry is removed and the router stays on the network.
 - Leave without rejoin and NLME-RESET stop the parent side.
+
+### Link status
+
+`nwk/router/link_status.c` implements R22 3.6.3.4. `nwk/router/rx.c` dispatches the commands that only a router handles.
+
+- A started router sends a link status command within 1 s, then every nwkLinkStatusPeriod (15 s) minus a jitter of up to 2 s, as a MAC broadcast to 0xfffc with radius 1. A frame holds up to 26 entries in ascending order of the address; the last address of a frame is also the first one of the next frame. Children that are end devices and neighbors with an old link status are not listed.
+- The incoming cost comes from the average RSSI of the received frames (weight 1/8 for a new frame): 1 from -80 dBm, 2 from -86 dBm, 3 from -90 dBm, 5 from -94 dBm, otherwise 7. R22 3.6.3.1 leaves the method open. The RSSI is used because the LQI scale differs between the radio drivers. The thresholds are not measured on hardware yet.
+- The outgoing cost is the cost that the neighbor lists for the node, or 0 when a frame that covers the address of the node does not list it. The link cost is the higher one of both. A link whose outgoing cost is 0 is not used for routes. After a join the outgoing cost starts with the incoming cost, since the join used the link in both directions.
+- A neighbor that does not list the node gets a link status within 1 s, but at least 3 s after the last one, so a new neighbor does not wait for the period.
+- A link status that has not been repeated for 4 periods is too old (nwkRouterAgeLimit is 3). A router child then becomes a sibling, which frees its place in the child table.
+- A router that sends a link status and has no entry becomes a sibling. At most `CONFIG_ZZB_NEIGHBOR_COUNT` - `CONFIG_ZZB_CHILD_COUNT` entries are not children. With all of them in use, the new neighbor replaces the neighbor with an old link status, or the one with the highest cost if that is higher by 2 or more. The parent is not replaced.
+- A link has failed after 2 transmissions in a row without an ACK, each with its MAC retries. The next transmission with an ACK restores it.
 
 ## 11. APS
 

@@ -7,8 +7,10 @@
 #include <stdint.h>
 #include <zephyr/settings/settings.h>
 
+#include "mac/mac.h"
 #include "nwk/frame.h"
 
+struct zzb_frame_meta;
 struct zzb_node;
 struct zzb_nwk_neighbor;
 
@@ -66,6 +68,39 @@ int zzb_nwk_send_leave_req(struct zzb_node *node, uint16_t short_addr, bool rejo
 /* Tells a device that is not a child to leave and rejoin */
 void zzb_nwk_send_rejoin(struct zzb_node *node, uint16_t short_addr);
 
+/* The highest link cost (R22 3.6.3.1) */
+#define ZZB_NWK_LINK_COST_MAX 7
+
+/* A link has failed after so many transmissions in a row without an ACK */
+#define ZZB_NWK_LINK_FAILURES 2
+
+void zzb_nwk_link_init(struct zzb_node *node);
+
+/* Sends the link status within 1 s, then every nwkLinkStatusPeriod */
+void zzb_nwk_link_start(struct zzb_node *node);
+
+/* Whether nb is a router whose link status is not too old and whose link has not failed */
+bool zzb_nwk_link_up(const struct zzb_nwk_neighbor *nb);
+
+/* The higher cost of both directions, 1 to 7, or 0 for a link that is not up in both directions */
+uint8_t zzb_nwk_link_cost(const struct zzb_nwk_neighbor *nb);
+
+/* Adds the RSSI of a received frame to the average of nb */
+void zzb_nwk_link_rssi(struct zzb_nwk_neighbor *nb, int8_t rssi);
+
+/*
+ * A join has used the link in both directions, so Outgoing Cost starts with the incoming cost until
+ * the link status of nb arrives
+ */
+void zzb_nwk_link_assume(struct zzb_nwk_neighbor *nb);
+
+/* Handles a received link status command from a frame with meta */
+void zzb_nwk_link_status_rx(struct zzb_node *node, const struct zzb_nwk_hdr *hdr,
+			    const struct zzb_nwk_cmd *cmd, const struct zzb_frame_meta *meta);
+
+/* Counts a unicast transmission to the neighbor mac_dst */
+void zzb_nwk_link_tx_status(struct zzb_node *node, uint16_t mac_dst, enum zzb_mac_status status);
+
 void zzb_nwk_aging_init(struct zzb_node *node);
 
 /* Gives a new child, or one that leaves, ms to become a child or to leave */
@@ -85,5 +120,9 @@ bool zzb_nwk_addr_in_use(struct zzb_node *node, uint16_t addr, uint64_t ext_addr
 
 /* A random address that is not in use (stochastic addressing) */
 uint16_t zzb_nwk_alloc_addr(struct zzb_node *node);
+
+/* Handles a command that only a router uses; returns false for the others. buf holds cmd. */
+bool zzb_nwk_router_cmd(struct zzb_node *node, struct net_buf *buf, const struct zzb_nwk_hdr *hdr,
+			const struct zzb_nwk_cmd *cmd);
 
 #endif /* ZZB_SUBSYS_NWK_ROUTER_ROUTER_H_ */

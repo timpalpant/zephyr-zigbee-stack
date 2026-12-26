@@ -100,7 +100,7 @@ static void check_request_security(int i, uint16_t short_addr, uint64_t dst_ext,
 	/* Stochastic addressing: allocate address 0 (R22 3.6.1.4.2) */
 	zassert_equal(cmd.capability, ZZB_NWK_CAP_RX_ON_IDLE);
 
-	zzb_mcps_data_conf(child, sent[i].meta.handle, ZZB_MAC_STATUS_SUCCESS);
+	mcps_data_conf(child, sent[i].meta.handle, ZZB_MAC_STATUS_SUCCESS);
 }
 
 static void check_request(int i, uint16_t short_addr, uint64_t dst_ext, uint16_t src)
@@ -302,7 +302,7 @@ ZTEST(zzb_nwk_rejoin, test_failed_transmission_tries_the_next_candidate)
 	notify_beacon(child, &parent_beacon, PAN_ID, PARENT_SHORT, CHANNEL, SF_COORD, 150);
 	end_scan();
 
-	zzb_mcps_data_conf(child, 0xf0 | ZZB_NWK_CMD_REJOIN_REQ, ZZB_MAC_STATUS_NO_ACK);
+	mcps_data_conf(child, 0xf0 | ZZB_NWK_CMD_REJOIN_REQ, ZZB_MAC_STATUS_NO_ACK);
 	check_conf(ZZB_NWK_STATUS_NOT_PERMITTED);
 }
 

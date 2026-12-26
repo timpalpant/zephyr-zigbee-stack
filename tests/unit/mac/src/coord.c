@@ -94,7 +94,7 @@ ZTEST(zzb_mac_coord, test_beacon_answers_a_beacon_request)
 	check_sent(0, closed, sizeof(closed));
 	check_sent(1, open, sizeof(open));
 	zassert_equal(sent[1].data[2], (uint8_t)(sent[0].data[2] + 1));
-	zassert_equal(zzb_mcps_data_conf_fake.call_count, 0);
+	zassert_equal(mcps_data_conf_fake.call_count, 0);
 }
 
 ZTEST(zzb_mac_coord, test_requests_that_arrive_together_get_one_beacon)
@@ -140,7 +140,7 @@ ZTEST(zzb_mac_coord, test_association)
 	zassert_equal(zzb_mlme_comm_status_ind_fake.call_count, 1);
 	zassert_equal(zzb_mlme_comm_status_ind_fake.arg1_val, CHILD_EUI64);
 	zassert_equal(zzb_mlme_comm_status_ind_fake.arg2_val, ZZB_MAC_STATUS_SUCCESS);
-	zassert_equal(zzb_mcps_data_conf_fake.call_count, 0);
+	zassert_equal(mcps_data_conf_fake.call_count, 0);
 }
 
 /* A device that did not hear the ACK of its association request sends it again */
@@ -172,7 +172,7 @@ ZTEST(zzb_mac_coord, test_each_data_request_extracts_one_frame)
 	zassert_ok(send_indirect(OTHER_SHORT, 2));
 	zassert_ok(send_indirect(CHILD_SHORT, 3));
 	zassert_equal(sent_count, 0);
-	zassert_equal(zzb_mcps_data_conf_fake.call_count, 0);
+	zassert_equal(mcps_data_conf_fake.call_count, 0);
 
 	receive_pending(child_poll, sizeof(child_poll));
 	zassert_equal(sent_count, 1);
@@ -183,11 +183,11 @@ ZTEST(zzb_mac_coord, test_each_data_request_extracts_one_frame)
 	check_sent(1, data, sizeof(data));
 
 	receive_pending(other_poll, sizeof(other_poll));
-	zassert_equal(zzb_mcps_data_conf_fake.call_count, 3);
-	zassert_equal(zzb_mcps_data_conf_fake.arg1_history[0], 1);
-	zassert_equal(zzb_mcps_data_conf_fake.arg1_history[1], 3);
-	zassert_equal(zzb_mcps_data_conf_fake.arg1_history[2], 2);
-	zassert_equal(zzb_mcps_data_conf_fake.arg2_val, ZZB_MAC_STATUS_SUCCESS);
+	zassert_equal(mcps_data_conf_fake.call_count, 3);
+	zassert_equal(mcps_data_conf_fake.arg1_history[0], 1);
+	zassert_equal(mcps_data_conf_fake.arg1_history[1], 3);
+	zassert_equal(mcps_data_conf_fake.arg1_history[2], 2);
+	zassert_equal(mcps_data_conf_fake.arg2_val, ZZB_MAC_STATUS_SUCCESS);
 }
 
 ZTEST(zzb_mac_coord, test_unacknowledged_frame_waits_for_the_next_data_request)
@@ -198,16 +198,16 @@ ZTEST(zzb_mac_coord, test_unacknowledged_frame_waits_for_the_next_data_request)
 
 	receive_pending(child_poll, sizeof(child_poll));
 	zassert_equal(sent_count, 1, "an indirect frame has no MAC retries");
-	zassert_equal(zzb_mcps_data_conf_fake.call_count, 0);
+	zassert_equal(mcps_data_conf_fake.call_count, 0);
 
 	receive_pending(child_poll, sizeof(child_poll));
 	zassert_equal(sent_count, 2);
 	zassert_mem_equal(sent[1].data, sent[0].data, sent[0].len, "same sequence number");
-	zassert_equal(zzb_mcps_data_conf_fake.call_count, 1);
-	zassert_equal(zzb_mcps_data_conf_fake.arg1_val, 1);
+	zassert_equal(mcps_data_conf_fake.call_count, 1);
+	zassert_equal(mcps_data_conf_fake.arg1_val, 1);
 
 	receive_pending(child_poll, sizeof(child_poll));
-	zassert_equal(zzb_mcps_data_conf_fake.arg1_val, 2);
+	zassert_equal(mcps_data_conf_fake.arg1_val, 2);
 }
 
 ZTEST(zzb_mac_coord, test_frames_expire_one_by_one)
@@ -217,15 +217,15 @@ ZTEST(zzb_mac_coord, test_frames_expire_one_by_one)
 	zassert_ok(send_indirect(OTHER_SHORT, 2));
 
 	k_sleep(K_MSEC(PERSISTENCE_MS - 1000 - 50));
-	zassert_equal(zzb_mcps_data_conf_fake.call_count, 0);
+	zassert_equal(mcps_data_conf_fake.call_count, 0);
 	k_sleep(K_MSEC(100));
-	zassert_equal(zzb_mcps_data_conf_fake.call_count, 1);
-	zassert_equal(zzb_mcps_data_conf_fake.arg1_val, 1);
-	zassert_equal(zzb_mcps_data_conf_fake.arg2_val, ZZB_MAC_STATUS_TRANSACTION_EXPIRED);
+	zassert_equal(mcps_data_conf_fake.call_count, 1);
+	zassert_equal(mcps_data_conf_fake.arg1_val, 1);
+	zassert_equal(mcps_data_conf_fake.arg2_val, ZZB_MAC_STATUS_TRANSACTION_EXPIRED);
 
 	k_sleep(K_MSEC(1000));
-	zassert_equal(zzb_mcps_data_conf_fake.call_count, 2);
-	zassert_equal(zzb_mcps_data_conf_fake.arg1_val, 2);
+	zassert_equal(mcps_data_conf_fake.call_count, 2);
+	zassert_equal(mcps_data_conf_fake.arg1_val, 2);
 	zassert_equal(sent_count, 0);
 }
 
@@ -236,11 +236,11 @@ ZTEST(zzb_mac_coord, test_unacknowledged_frame_keeps_its_deadline)
 	k_sleep(K_MSEC(PERSISTENCE_MS - 100));
 	parent.lost = 1;
 	receive_pending(child_poll, sizeof(child_poll));
-	zassert_equal(zzb_mcps_data_conf_fake.call_count, 0);
+	zassert_equal(mcps_data_conf_fake.call_count, 0);
 
 	k_sleep(K_MSEC(150));
-	zassert_equal(zzb_mcps_data_conf_fake.call_count, 1);
-	zassert_equal(zzb_mcps_data_conf_fake.arg2_val, ZZB_MAC_STATUS_TRANSACTION_EXPIRED);
+	zassert_equal(mcps_data_conf_fake.call_count, 1);
+	zassert_equal(mcps_data_conf_fake.arg2_val, ZZB_MAC_STATUS_TRANSACTION_EXPIRED);
 }
 
 ZTEST(zzb_mac_coord, test_full_queue_refuses_a_frame)
@@ -254,7 +254,7 @@ ZTEST(zzb_mac_coord, test_full_queue_refuses_a_frame)
 		      -ENOBUFS);
 
 	k_sleep(K_MSEC(PERSISTENCE_MS + 50));
-	zassert_equal(zzb_mcps_data_conf_fake.call_count, CONFIG_ZZB_MAC_INDIRECT_COUNT);
+	zassert_equal(mcps_data_conf_fake.call_count, CONFIG_ZZB_MAC_INDIRECT_COUNT);
 }
 
 /* A child that was told to wait for a frame may sleep after an empty one */
@@ -266,7 +266,7 @@ ZTEST(zzb_mac_coord, test_empty_frame_ends_a_wait_for_nothing)
 	receive_pending(child_poll, sizeof(child_poll));
 	zassert_equal(sent_count, 1);
 	check_sent(0, empty_data, sizeof(empty_data));
-	zassert_equal(zzb_mcps_data_conf_fake.call_count, 0);
+	zassert_equal(mcps_data_conf_fake.call_count, 0);
 }
 
 ZTEST(zzb_mac_coord, test_start_selects_zigbee_frame_pending)
@@ -379,9 +379,9 @@ ZTEST(zzb_mac_coord, test_stop_ends_the_parent_side)
 	zassert_ok(zzb_mlme_assoc_rsp(node, CHILD_EUI64, CHILD_SHORT, ZZB_MAC_STATUS_SUCCESS));
 
 	zzb_mac_stop_parent(node);
-	zassert_equal(zzb_mcps_data_conf_fake.call_count, 1);
-	zassert_equal(zzb_mcps_data_conf_fake.arg1_val, 1);
-	zassert_equal(zzb_mcps_data_conf_fake.arg2_val, ZZB_MAC_STATUS_TRANSACTION_EXPIRED);
+	zassert_equal(mcps_data_conf_fake.call_count, 1);
+	zassert_equal(mcps_data_conf_fake.arg1_val, 1);
+	zassert_equal(mcps_data_conf_fake.arg2_val, ZZB_MAC_STATUS_TRANSACTION_EXPIRED);
 	zassert_equal(zzb_mlme_comm_status_ind_fake.call_count, 1);
 	zassert_equal(radio.idle_count, 0);
 
@@ -409,12 +409,12 @@ ZTEST(zzb_mac_coord, test_stop_while_a_frame_is_in_flight)
 	parent.lost = 1;
 	zzb_mac_indirect_send(node, &child, true);
 	zzb_mac_stop_parent(node);
-	zassert_equal(zzb_mcps_data_conf_fake.call_count, 0);
+	zassert_equal(mcps_data_conf_fake.call_count, 0);
 	run_stack();
 
 	zassert_equal(sent_count, 1);
-	zassert_equal(zzb_mcps_data_conf_fake.call_count, 1);
-	zassert_equal(zzb_mcps_data_conf_fake.arg2_val, ZZB_MAC_STATUS_TRANSACTION_EXPIRED);
+	zassert_equal(mcps_data_conf_fake.call_count, 1);
+	zassert_equal(mcps_data_conf_fake.arg2_val, ZZB_MAC_STATUS_TRANSACTION_EXPIRED);
 }
 
 static void before(void *fixture)

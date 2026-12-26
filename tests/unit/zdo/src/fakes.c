@@ -22,6 +22,11 @@ DEFINE_FAKE_VALUE_FUNC(uint64_t, zzb_nlme_get_ext_pan_id, const struct zzb_node 
 DEFINE_FAKE_VALUE_FUNC(int, zzb_nlme_set_channel, struct zzb_node *, uint8_t, uint8_t);
 DEFINE_FAKE_VALUE_FUNC(int, zzb_nwk_addr_map_find, struct zzb_node *, uint64_t, uint16_t *);
 DEFINE_FAKE_VALUE_FUNC(int, zzb_nlme_set_addr_map, struct zzb_node *, uint64_t, uint16_t);
+DEFINE_FAKE_VALUE_FUNC(int, zzb_nlme_permit_joining_req, struct zzb_node *, uint8_t);
+DEFINE_FAKE_VALUE_FUNC(int, zzb_nlme_remove_child_req, struct zzb_node *, uint64_t, bool);
+DEFINE_FAKE_VOID_FUNC(zzb_nwk_child_remove, struct zzb_node *, struct zzb_nwk_neighbor *);
+DEFINE_FAKE_VOID_FUNC(zzb_nwk_verify_addr, struct zzb_node *, uint16_t, uint64_t);
+DEFINE_FAKE_VALUE_FUNC(bool, zzb_nwk_link_up, const struct zzb_nwk_neighbor *);
 DEFINE_FAKE_VOID_FUNC(zzb_nwk_poll_hold, struct zzb_node *, enum zzb_nwk_hold, bool);
 DEFINE_FAKE_VOID_FUNC(zzb_bdb_nwk_key_ind, struct zzb_node *);
 DEFINE_FAKE_VOID_FUNC(zzb_bdb_leave, struct zzb_node *, bool);
@@ -158,6 +163,11 @@ void reset_fakes(void)
 	RESET_FAKE(zzb_nlme_set_channel);
 	RESET_FAKE(zzb_nwk_addr_map_find);
 	RESET_FAKE(zzb_nlme_set_addr_map);
+	RESET_FAKE(zzb_nlme_permit_joining_req);
+	RESET_FAKE(zzb_nlme_remove_child_req);
+	RESET_FAKE(zzb_nwk_child_remove);
+	RESET_FAKE(zzb_nwk_verify_addr);
+	RESET_FAKE(zzb_nwk_link_up);
 	RESET_FAKE(zzb_nwk_poll_hold);
 	RESET_FAKE(zzb_bdb_nwk_key_ind);
 	RESET_FAKE(zzb_bdb_leave);

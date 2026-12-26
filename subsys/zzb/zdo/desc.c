@@ -14,6 +14,7 @@
 #define MAX_DESC_LEN 64
 
 /* Logical type (R22 Table 2-30) */
+#define LOGICAL_TYPE_ROUTER     0x01
 #define LOGICAL_TYPE_END_DEVICE 0x02
 
 /* 2.4 GHz in the frequency band field, bits 3 to 7 of the APS flags octet (R22 Table 2-31) */
@@ -45,6 +46,18 @@ static void error_rsp(struct zzb_node *node, const struct zzb_zdo_req *req, uint
 
 	memcpy(rsp + 1, req->payload, 2);
 	zzb_zdo_respond(node, req, rsp, 3 + zeros);
+}
+
+/* The status for another device (R22 2.4.4.2.3); the node caches no descriptors of children */
+static uint8_t other_device(struct zzb_node *node, const struct zzb_zdo_req *req)
+{
+	if (!zzb_node_is_router(node)) {
+		return ZZB_ZDP_INV_REQUESTTYPE;
+	}
+
+	return zzb_zdo_child_short(node, sys_get_le16(req->payload)) != NULL
+		       ? ZZB_ZDP_NO_DESCRIPTOR
+		       : ZZB_ZDP_DEVICE_NOT_FOUND;
 }
 
 /* Writes the count and the IDs of the server or the client instances of ep */
@@ -90,12 +103,12 @@ void zzb_zdo_serve_node_desc(struct zzb_node *node, const struct zzb_zdo_req *re
 	}
 
 	if (!for_node(node, req)) {
-		error_rsp(node, req, ZZB_ZDP_INV_REQUESTTYPE, 0);
+		error_rsp(node, req, other_device(node, req), 0);
 		return;
 	}
 
 	memcpy(rsp + 1, req->payload, 2);
-	desc[0] = LOGICAL_TYPE_END_DEVICE;
+	desc[0] = zzb_node_is_router(node) ? LOGICAL_TYPE_ROUTER : LOGICAL_TYPE_END_DEVICE;
 	desc[1] = BAND_2400_MHZ;
 	desc[2] = zzb_nlme_get_capability(node);
 	sys_put_le16(node->device->manufacturer_code, desc + 3);
@@ -116,7 +129,7 @@ void zzb_zdo_serve_power_desc(struct zzb_node *node, const struct zzb_zdo_req *r
 	}
 
 	if (!for_node(node, req)) {
-		error_rsp(node, req, ZZB_ZDP_INV_REQUESTTYPE, 0);
+		error_rsp(node, req, other_device(node, req), 0);
 		return;
 	}
 
@@ -145,7 +158,7 @@ void zzb_zdo_serve_simple_desc(struct zzb_node *node, const struct zzb_zdo_req *
 	}
 
 	if (!for_node(node, req)) {
-		error_rsp(node, req, ZZB_ZDP_INV_REQUESTTYPE, 1);
+		error_rsp(node, req, other_device(node, req), 1);
 		return;
 	}
 
@@ -176,7 +189,7 @@ void zzb_zdo_serve_active_ep(struct zzb_node *node, const struct zzb_zdo_req *re
 	}
 
 	if (!for_node(node, req)) {
-		error_rsp(node, req, ZZB_ZDP_INV_REQUESTTYPE, 1);
+		error_rsp(node, req, other_device(node, req), 1);
 		return;
 	}
 
@@ -244,7 +257,7 @@ void zzb_zdo_serve_match_desc(struct zzb_node *node, const struct zzb_zdo_req *r
 
 	if (!for_node(node, req) && !zzb_nwk_is_broadcast(sys_get_le16(req->payload))) {
 		if (!req->broadcast) {
-			error_rsp(node, req, ZZB_ZDP_INV_REQUESTTYPE, 1);
+			error_rsp(node, req, other_device(node, req), 1);
 		}
 
 		return;

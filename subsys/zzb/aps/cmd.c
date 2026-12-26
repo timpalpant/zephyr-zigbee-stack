@@ -68,10 +68,13 @@ static bool accept_transport_key(struct zzb_node *node, const struct zzb_aps_rx 
 	}
 }
 
-/* R22 4.4.1.3: without APS security the trust center is NWK address 0x0000 */
-static bool accept_switch_key(struct zzb_node *node, const struct zzb_aps_rx *rx)
+/*
+ * Switch Key and Tunnel need no APS security (R22 Table 4-6); without it the trust center is NWK
+ * address 0x0000 (R22 4.4.1.3)
+ */
+static bool from_tc_nwk(const struct zzb_node *node, const struct zzb_aps_rx *rx)
 {
-	if (node->aps.aib.tc_addr == ZZB_APS_TC_UNKNOWN || zzb_nwk_key_pending(node)) {
+	if (node->aps.aib.tc_addr == ZZB_APS_TC_UNKNOWN) {
 		return false;
 	}
 
@@ -117,7 +120,11 @@ bool zzb_aps_cmd_accept(struct zzb_node *node, const struct zzb_aps_rx *rx,
 
 	switch (cmd->id) {
 	case ZZB_APS_CMD_SWITCH_KEY:
-		return accept_switch_key(node, rx);
+		return from_tc_nwk(node, rx) && !zzb_nwk_key_pending(node);
+	case ZZB_APS_CMD_REMOVE_DEVICE:
+		return node->router && tc_key(node, rx, ZZB_SEC_KEY_DATA);
+	case ZZB_APS_CMD_TUNNEL:
+		return node->router && from_tc_nwk(node, rx);
 	case ZZB_APS_CMD_CONFIRM_KEY:
 		return accept_confirm_key(node, rx, cmd);
 	default:
@@ -145,17 +152,25 @@ void zzb_aps_cmd_process(struct zzb_node *node, const struct zzb_aps_rx *rx,
 	case ZZB_APS_CMD_CONFIRM_KEY:
 		confirm_key(node, rx, cmd);
 		break;
+	case ZZB_APS_CMD_REMOVE_DEVICE:
+		if (IS_ENABLED(CONFIG_ZZB_ROUTER_CAPABLE)) {
+			zzb_apsme_remove_device_ind(node, cmd->remove_device);
+		}
+
+		break;
+	case ZZB_APS_CMD_TUNNEL:
+		if (IS_ENABLED(CONFIG_ZZB_ROUTER_CAPABLE)) {
+			zzb_aps_tunnel_rx(node, cmd);
+		}
+
+		break;
 	default:
 		break;
 	}
 }
 
-/*
- * Sends cmd to the trust center at 0x0000 (R22 4.6.2.2), with APS security under pair as data key
- * unless pair is NULL, and without ACK request (R22 4.4.10)
- */
-static int send_to_tc(struct zzb_node *node, const struct zzb_aps_cmd *cmd,
-		      const struct zzb_aps_key_pair *pair)
+int zzb_aps_send_to_tc(struct zzb_node *node, const struct zzb_aps_cmd *cmd,
+		       const struct zzb_aps_key_pair *pair)
 {
 	const struct zzb_aps_hdr hdr = {
 		.type = ZZB_APS_FRAME_CMD,
@@ -209,7 +224,7 @@ int zzb_apsme_request_key_req(struct zzb_node *node, uint64_t dst_addr)
 		return -ENOENT;
 	}
 
-	return send_to_tc(node, &cmd, pair);
+	return zzb_aps_send_to_tc(node, &cmd, pair);
 }
 
 int zzb_apsme_verify_key_req(struct zzb_node *node, uint64_t dst_addr, enum zzb_aps_key_type type)
@@ -236,5 +251,5 @@ int zzb_apsme_verify_key_req(struct zzb_node *node, uint64_t dst_addr, enum zzb_
 		return err;
 	}
 
-	return send_to_tc(node, &cmd, NULL);
+	return zzb_aps_send_to_tc(node, &cmd, NULL);
 }

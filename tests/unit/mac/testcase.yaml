@@ -13,3 +13,9 @@ tests:
       - CONFIG_PM=y
     extra_dtc_overlay_files:
       - pm.overlay
+  zzb.unit.mac.router:
+    platform_allow:
+      - native_sim
+      - native_sim/native/64
+    extra_configs:
+      - CONFIG_ZZB_ROUTER_CAPABLE=y

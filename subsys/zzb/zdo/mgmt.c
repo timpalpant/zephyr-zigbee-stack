@@ -7,6 +7,7 @@
 #include "common/node.h"
 #include "common/queue.h"
 #include "nwk/nwk.h"
+#include "nwk/router/router.h"
 #include "zdo/zdo.h"
 
 #define LQI_RECORD_LEN 22
@@ -15,18 +16,49 @@
 #define LQI_ON      1
 #define LQI_UNKNOWN 2
 
+/* A Mgmt_Rtg_rsp record (R22 Table 2-132): its length, the status ACTIVE and the flags */
+#define RTG_RECORD_LEN         5
+#define RTG_ACTIVE             0
+#define RTG_MEMORY_CONSTRAINED BIT(3)
+#define RTG_MANY_TO_ONE        BIT(4)
+#define RTG_RECORD_REQUIRED    BIT(5)
+
+/* Longest PermitDuration; 0xff counts as 0xfe (R22 2.4.3.3.7) */
+#define PERMIT_MAX_S 0xfe
+
+static uint8_t rx_on(const struct zzb_nwk_neighbor *nb)
+{
+	if (nb->relationship == ZZB_NWK_REL_CHILD) {
+		return nb->rx_on_when_idle;
+	}
+
+	return nb->device_type == ZZB_NWK_DEVICE_END_DEVICE ? LQI_UNKNOWN : LQI_ON;
+}
+
 static void put_lqi_record(struct zzb_node *node, const struct zzb_nwk_neighbor *nb, uint8_t *p)
 {
-	uint8_t rx_on = nb->device_type == ZZB_NWK_DEVICE_END_DEVICE ? LQI_UNKNOWN : LQI_ON;
+	bool child = nb->relationship == ZZB_NWK_REL_CHILD;
 
 	sys_put_le64(zzb_nlme_get_ext_pan_id(node), p);
 	sys_put_le64(nb->ext_addr != 0 ? nb->ext_addr : UINT64_MAX, p + 8);
 	sys_put_le16(nb->short_addr, p + 16);
-	p[18] = nb->device_type | rx_on << 2 | nb->relationship << 4;
+	p[18] = nb->device_type | rx_on(nb) << 2 | nb->relationship << 4;
 	p[19] = LQI_UNKNOWN;
 	/* 0 for a router parent after a reboot: the NWK record does not keep it */
-	p[20] = nb->beacon.depth;
+	p[20] = child ? node->nwk.nib.depth + 1 : nb->beacon.depth;
 	p[21] = nb->lqi;
+}
+
+/* The relationship of an unauthenticated child has no value in a record */
+static bool in_lqi_list(const struct zzb_node *node, const struct zzb_nwk_neighbor *nb)
+{
+	if (zzb_node_is_router(node) && nb->relationship == ZZB_NWK_REL_SIBLING &&
+	    !zzb_nwk_link_up(nb)) {
+		return false;
+	}
+
+	return nb->in_use && nb->relationship != ZZB_NWK_REL_NONE &&
+	       nb->relationship != ZZB_NWK_REL_UNAUTH_CHILD;
 }
 
 /* R22 2.4.3.3.2, 2.4.4.4.2: the entries with a relationship, as many as fit from the start index */
@@ -42,7 +74,7 @@ void zzb_zdo_serve_mgmt_lqi(struct zzb_node *node, const struct zzb_zdo_req *req
 
 	rsp[2] = req->payload[0];
 	ARRAY_FOR_EACH_PTR(node->nwk.neighbors, nb) {
-		if (!nb->in_use || nb->relationship == ZZB_NWK_REL_NONE) {
+		if (!in_lqi_list(node, nb)) {
 			continue;
 		}
 
@@ -52,6 +84,47 @@ void zzb_zdo_serve_mgmt_lqi(struct zzb_node *node, const struct zzb_zdo_req *req
 
 		put_lqi_record(node, nb, rsp + len);
 		len += LQI_RECORD_LEN;
+		rsp[3]++;
+	}
+
+	rsp[1] = entries;
+	zzb_zdo_respond(node, req, rsp, len);
+}
+
+static void put_rtg_record(const struct zzb_nwk_route *route, uint8_t *p)
+{
+	sys_put_le16(route->dst, p);
+	p[2] = RTG_ACTIVE | (route->no_cache ? RTG_MEMORY_CONSTRAINED : 0) |
+	       (route->many_to_one ? RTG_MANY_TO_ONE : 0) |
+	       (route->record_required ? RTG_RECORD_REQUIRED : 0);
+	sys_put_le16(route->next_hop, p + 3);
+}
+
+/* R22 2.4.3.3.3, 2.4.4.4.3 */
+void zzb_zdo_serve_mgmt_rtg(struct zzb_node *node, const struct zzb_zdo_req *req)
+{
+	uint8_t rsp[ZZB_APS_MAX_ASDU - 1] = {ZZB_ZDP_SUCCESS};
+	uint8_t entries = 0;
+	size_t len = 4;
+
+	if (!zzb_node_is_router(node)) {
+		rsp[0] = ZZB_ZDP_NOT_SUPPORTED;
+		zzb_zdo_respond(node, req, rsp, 1);
+		return;
+	}
+
+	if (req->len < 1) {
+		return;
+	}
+
+	rsp[2] = req->payload[0];
+	ARRAY_FOR_EACH_PTR(node->nwk.routes, route) {
+		if (!route->in_use || ++entries <= rsp[2] || len + RTG_RECORD_LEN > sizeof(rsp)) {
+			continue;
+		}
+
+		put_rtg_record(route, rsp + len);
+		len += RTG_RECORD_LEN;
 		rsp[3]++;
 	}
 
@@ -117,16 +190,23 @@ void zzb_zdo_serve_mgmt_bind(struct zzb_node *node, const struct zzb_zdo_req *re
 	zzb_zdo_respond(node, req, rsp, len);
 }
 
-/* R22 2.4.4.4.7 with the status of NLME-PERMIT-JOINING.confirm of an end device (3.2.2.7.3) */
+/* R22 2.4.3.3.7, 2.4.4.4.7. An end device does not permit joining (R22 3.2.2.7.3). */
 void zzb_zdo_serve_mgmt_permit_joining(struct zzb_node *node, const struct zzb_zdo_req *req)
 {
-	const uint8_t rsp = ZZB_NWK_STATUS_INVALID_REQUEST;
+	uint8_t rsp = ZZB_NWK_STATUS_INVALID_REQUEST;
 
-	if (req->len < 2 || req->broadcast) {
+	if (req->len < 2) {
 		return;
 	}
 
-	zzb_zdo_respond(node, req, &rsp, sizeof(rsp));
+	if (zzb_node_is_router(node) &&
+	    zzb_nlme_permit_joining_req(node, MIN(req->payload[0], PERMIT_MAX_S)) == 0) {
+		rsp = ZZB_NWK_STATUS_SUCCESS;
+	}
+
+	if (!req->broadcast) {
+		zzb_zdo_respond(node, req, &rsp, sizeof(rsp));
+	}
 }
 
 void zzb_zdo_leave(struct zzb_node *node)

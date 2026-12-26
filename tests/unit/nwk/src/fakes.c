@@ -17,7 +17,7 @@ DEFINE_FFF_GLOBALS;
 DEFINE_FAKE_VOID_FUNC(zzb_mlme_set_pan_id, struct zzb_node *, uint16_t);
 DEFINE_FAKE_VOID_FUNC(zzb_mlme_set_short_addr, struct zzb_node *, uint16_t);
 DEFINE_FAKE_VALUE_FUNC(int, zzb_mcps_data_req, struct zzb_node *, struct net_buf *);
-DEFINE_FAKE_VOID_FUNC(zzb_nlde_data_conf, struct zzb_node *, uint8_t, enum zzb_mac_status);
+DEFINE_FAKE_VOID_FUNC(zzb_nlde_data_conf, struct zzb_node *, uint8_t, uint8_t);
 DEFINE_FAKE_VOID_FUNC(zzb_nlde_data_ind, struct zzb_node *, struct net_buf *, uint16_t, uint16_t,
 		      bool);
 DEFINE_FAKE_VALUE_FUNC(int, zzb_mlme_scan_req, struct zzb_node *, uint32_t, uint8_t);
@@ -32,14 +32,27 @@ DEFINE_FAKE_VALUE_FUNC(int, zzb_mlme_poll_req, struct zzb_node *, const struct z
 DEFINE_FAKE_VALUE_FUNC(int, zzb_mlme_set_channel, struct zzb_node *, uint8_t);
 DEFINE_FAKE_VOID_FUNC(zzb_nlme_leave_conf, struct zzb_node *, uint8_t);
 DEFINE_FAKE_VOID_FUNC(zzb_nlme_leave_ind, struct zzb_node *, uint64_t, bool);
+DEFINE_FAKE_VOID_FUNC(zzb_nlme_child_leave_ind, struct zzb_node *, uint16_t, uint64_t, bool);
+DEFINE_FAKE_VALUE_FUNC(bool, zzb_nlme_group_member, struct zzb_node *, uint16_t);
+DEFINE_FAKE_VALUE_FUNC(int, zzb_mlme_start_req, struct zzb_node *);
+DEFINE_FAKE_VOID_FUNC(zzb_mlme_set_assoc_permit, struct zzb_node *, bool);
+DEFINE_FAKE_VOID_FUNC(zzb_mlme_set_beacon_payload, struct zzb_node *, const uint8_t *, size_t);
+DEFINE_FAKE_VALUE_FUNC(int, zzb_mlme_assoc_rsp, struct zzb_node *, uint64_t, uint16_t,
+			    enum zzb_mac_status);
+DEFINE_FAKE_VALUE_FUNC(int, zzb_mac_add_child, struct zzb_node *, uint16_t);
+DEFINE_FAKE_VOID_FUNC(zzb_mac_remove_child, struct zzb_node *, uint16_t);
+DEFINE_FAKE_VOID_FUNC(zzb_mac_stop_parent, struct zzb_node *);
+DEFINE_FAKE_VOID_FUNC(zzb_nlme_join_ind, struct zzb_node *, uint16_t, uint64_t, uint8_t,
+		      enum zzb_nwk_join_method, bool);
 
 const uint8_t test_key[ZZB_SEC_KEY_LEN] = {0x01, 0x02, 0x03};
 
-struct frame_copy sent[8];
+struct frame_copy sent[16];
 struct frame_copy data_ind;
 struct zzb_mac_addr assoc_coord;
 struct zzb_mac_addr poll_coord;
 uint8_t receive_flags;
+int8_t receive_rssi;
 
 static void copy_frame(struct frame_copy *copy, struct net_buf *buf)
 {
@@ -112,8 +125,19 @@ void reset_fakes(void)
 	RESET_FAKE(zzb_mlme_set_channel);
 	RESET_FAKE(zzb_nlme_leave_conf);
 	RESET_FAKE(zzb_nlme_leave_ind);
+	RESET_FAKE(zzb_nlme_child_leave_ind);
+	RESET_FAKE(zzb_nlme_group_member);
+	RESET_FAKE(zzb_mlme_start_req);
+	RESET_FAKE(zzb_mlme_set_assoc_permit);
+	RESET_FAKE(zzb_mlme_set_beacon_payload);
+	RESET_FAKE(zzb_mlme_assoc_rsp);
+	RESET_FAKE(zzb_mac_add_child);
+	RESET_FAKE(zzb_mac_remove_child);
+	RESET_FAKE(zzb_mac_stop_parent);
+	RESET_FAKE(zzb_nlme_join_ind);
 	FFF_RESET_HISTORY();
 	receive_flags = 0;
+	receive_rssi = -60;
 
 	zzb_mcps_data_req_fake.custom_fake = mcps_data_req_take;
 	zzb_nlde_data_ind_fake.custom_fake = nlde_data_ind_take;
@@ -226,6 +250,7 @@ static void deliver(struct zzb_node *node, struct net_buf *buf, uint16_t src)
 	};
 	meta->lqi = 200;
 	meta->flags = receive_flags;
+	meta->rssi = receive_rssi;
 	zzb_mcps_data_ind(node, buf);
 }
 
@@ -245,10 +270,12 @@ void receive_frame(struct zzb_node *node, struct zzb_node *sender, const struct 
 	size_t hdr_len = zzb_nwk_hdr_len(hdr);
 
 	zassert_not_null(buf);
-	net_buf_reserve(buf, ZZB_NWK_AUX_LEN);
+	net_buf_reserve(buf, ZZB_MAC_DATA_HDR_LEN + ZZB_NWK_AUX_LEN);
 	zzb_nwk_hdr_write(hdr, net_buf_add(buf, hdr_len));
 	net_buf_add_mem(buf, payload, len);
 	if (hdr->flags & ZZB_NWK_SECURITY) {
+		/* Saves the next watermark of the frame counter */
+		run_stack();
 		zassert_ok(zzb_nwk_secure(sender, buf, hdr_len));
 	}
 
@@ -261,6 +288,13 @@ void receive_cmd(struct zzb_node *node, struct zzb_node *sender, const struct zz
 	uint8_t payload[ZZB_BUF_SIZE];
 
 	receive_frame(node, sender, hdr, payload, zzb_nwk_cmd_write(cmd, payload));
+}
+
+void mcps_data_conf(struct zzb_node *node, uint8_t handle, enum zzb_mac_status status)
+{
+	const struct zzb_frame_meta meta = {.handle = handle};
+
+	zzb_mcps_data_conf(node, &meta, status);
 }
 
 void notify_beacon(struct zzb_node *node, const struct zzb_nwk_beacon *beacon, uint16_t pan_id,

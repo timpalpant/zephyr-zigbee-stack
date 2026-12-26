@@ -56,7 +56,7 @@ void zzb_nlde_data_ind(struct zzb_node *node, struct net_buf *buf, uint16_t dst_
 	net_buf_unref(buf);
 }
 
-void zzb_nlde_data_conf(struct zzb_node *node, uint8_t handle, enum zzb_mac_status status)
+void zzb_nlde_data_conf(struct zzb_node *node, uint8_t handle, uint8_t status)
 {
 	conf.node = node;
 	conf.handle = handle;

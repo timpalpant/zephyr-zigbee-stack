@@ -57,6 +57,9 @@ static int send_cmd_copy(struct zzb_node *node, uint8_t src_ep, uint16_t dst_add
 DEFINE_FAKE_VALUE_FUNC(int, zzb_zdo_device_annce_req, struct zzb_node *);
 DEFINE_FAKE_VALUE_FUNC(int, zzb_zdo_node_desc_req, struct zzb_node *, uint16_t);
 DEFINE_FAKE_VALUE_FUNC(int, zzb_zdo_mgmt_permit_joining_req, struct zzb_node *, uint8_t, bool);
+DEFINE_FAKE_VALUE_FUNC(int, zzb_nlme_start_router_req, struct zzb_node *);
+DEFINE_FAKE_VALUE_FUNC(int, zzb_nlme_permit_joining_req, struct zzb_node *, uint8_t);
+DEFINE_FAKE_VOID_FUNC(zzb_zdo_parent_annce_start, struct zzb_node *);
 
 struct event_log events;
 struct zzb_aps_key_pair tc_pair;
@@ -157,6 +160,9 @@ void reset_fakes(void)
 	RESET_FAKE(zzb_zdo_device_annce_req);
 	RESET_FAKE(zzb_zdo_node_desc_req);
 	RESET_FAKE(zzb_zdo_mgmt_permit_joining_req);
+	RESET_FAKE(zzb_nlme_start_router_req);
+	RESET_FAKE(zzb_nlme_permit_joining_req);
+	RESET_FAKE(zzb_zdo_parent_annce_start);
 	FFF_RESET_HISTORY();
 	events = (struct event_log){0};
 	set_link_key = (struct set_link_key_calls){0};

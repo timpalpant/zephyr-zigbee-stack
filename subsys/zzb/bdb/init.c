@@ -31,8 +31,23 @@ int zzb_bdb_initialize(struct zzb_node *node)
 		return 0;
 	}
 
+	if (zzb_node_is_router(node) && zzb_nlme_start_router_req(node) == 0) {
+		zzb_zdo_parent_annce_start(node);
+		zzb_bdb_report(node, ZZB_BDB_EVENT_INIT, ZZB_BDB_SUCCESS);
+		return 0;
+	}
+
 	zzb_bdb_rejoin_start(node, ZZB_BDB_EVENT_INIT);
 	return 0;
+}
+
+void zzb_bdb_joined(struct zzb_node *node)
+{
+	if (zzb_node_is_router(node)) {
+		zzb_nlme_start_router_req(node);
+	}
+
+	zzb_zdo_device_annce_req(node);
 }
 
 /* The NWK callback that reports the cause may run inside a confirm, so the timer issues the step */
@@ -53,7 +68,7 @@ void zzb_bdb_rejoin_start(struct zzb_node *node, enum zzb_bdb_event event)
 
 static void rejoined(struct zzb_node *node)
 {
-	zzb_zdo_device_annce_req(node);
+	zzb_bdb_joined(node);
 	zzb_bdb_report(node, node->bdb.event, ZZB_BDB_SUCCESS);
 }
 

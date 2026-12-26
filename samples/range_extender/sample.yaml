@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+
+sample:
+  name: zzb range extender
+tests:
+  sample.zzb.range_extender:
+    build_only: true
+    platform_allow:
+      - nrf52840dk/nrf52840
+      - esp32c6_devkitc/esp32c6/hpcore
+      - xiao_esp32c6/esp32c6/hpcore
+      - esp32h2_devkitm/esp32h2
+    integration_platforms:
+      - nrf52840dk/nrf52840

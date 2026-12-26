@@ -137,11 +137,14 @@ void zzb_bdb_notify(struct zzb_node *node, enum zzb_bdb_event event, enum zzb_bd
 /* Ends the procedure, then calls the event callback */
 void zzb_bdb_report(struct zzb_node *node, enum zzb_bdb_event event, enum zzb_bdb_status status);
 
-/* nwkCapabilityInformation of an association or a rejoin, from the sleepy flag and the device */
+/* nwkCapabilityInformation of an association or a rejoin, from the role and the device */
 uint8_t zzb_bdb_capability(const struct zzb_node *node);
 
 /* BDB 7.1 */
 int zzb_bdb_initialize(struct zzb_node *node);
+
+/* After a join or a rejoin with the network key: starts a router, then sends Device_annce */
+void zzb_bdb_joined(struct zzb_node *node);
 
 /* Starts the rejoin series that ends with event */
 void zzb_bdb_rejoin_start(struct zzb_node *node, enum zzb_bdb_event event);

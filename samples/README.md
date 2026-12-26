@@ -1,6 +1,6 @@
 # Samples
 
-Each sample is an end device for nrf52840dk/nrf52840, esp32c6_devkitc/esp32c6/hpcore or esp32h2_devkitm/esp32h2. A family sample builds one device type of the Device Type Library, selected with a Kconfig choice; a combination sample has several device types on the endpoints of one node. The devices join with network steering (BDB 8.2) and the default trust center link key. `samples/light` also builds for xiao_esp32c6/esp32c6/hpcore, where sw0 is the BOOT button.
+Each sample is an application for nrf52840dk/nrf52840, esp32c6_devkitc/esp32c6/hpcore or esp32h2_devkitm/esp32h2. A family sample builds one device type of the Device Type Library, selected with a Kconfig choice; a combination sample has several device types on the endpoints of one node. `range_extender` is a router, the other samples are end devices. The devices join with network steering (BDB 8.2) and the default trust center link key. `samples/light` and `samples/range_extender` also build for xiao_esp32c6/esp32c6/hpcore, where sw0 is the BOOT button.
 
 ## Building
 
@@ -204,6 +204,16 @@ A door lock with a contact on its door. A short press opens or closes the door: 
 
 Two metered outlets with loads of 60 W and 1500 W at 230 V. Short presses toggle outlet 1 and outlet 2 in turn; led0 shows outlet 1 and led1 outlet 2. While an outlet is on, it reports its current and power, and every 10 s its CurrentSummationDelivered grows by its energy. Finding & binding: target on endpoint 1.
 
+## Router
+
+### range_extender
+
+| Endpoint | Device type | ID | Clusters |
+|---|---|---|---|
+| 1 | Range Extender | 0x0008 | Basic, Identify |
+
+A mains-powered router: it relays the frames of its network and accepts up to `CONFIG_ZZB_CHILD_COUNT` children. A short press opens the network for new devices for 180 s, and led0 is on while the node is on a network. Finding & binding: target.
+
 ## OTA Upgrade
 
 ### ota
@@ -216,5 +226,4 @@ An On/Off Light whose firmware Home Assistant updates over Zigbee. MCUboot boots
 
 ## Deviations from the DTL
 
-- The Range Extender (0x0008) has no sample, since it is a router.
 - The Level Controllable Output (0x0003) has the Level Control for Lighting server of the stack in place of the general Level Control cluster that the DTL asks for (ZCL 3.10): CurrentLevel is 1 to 254, and MinLevel, MaxLevel and the other attributes of the general cluster are absent.

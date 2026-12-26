@@ -17,7 +17,7 @@
 DECLARE_FAKE_VOID_FUNC(zzb_mlme_set_pan_id, struct zzb_node *, uint16_t);
 DECLARE_FAKE_VOID_FUNC(zzb_mlme_set_short_addr, struct zzb_node *, uint16_t);
 DECLARE_FAKE_VALUE_FUNC(int, zzb_mcps_data_req, struct zzb_node *, struct net_buf *);
-DECLARE_FAKE_VOID_FUNC(zzb_nlde_data_conf, struct zzb_node *, uint8_t, enum zzb_mac_status);
+DECLARE_FAKE_VOID_FUNC(zzb_nlde_data_conf, struct zzb_node *, uint8_t, uint8_t);
 DECLARE_FAKE_VOID_FUNC(zzb_nlde_data_ind, struct zzb_node *, struct net_buf *, uint16_t, uint16_t,
 		       bool);
 DECLARE_FAKE_VALUE_FUNC(int, zzb_mlme_scan_req, struct zzb_node *, uint32_t, uint8_t);
@@ -32,6 +32,18 @@ DECLARE_FAKE_VALUE_FUNC(int, zzb_mlme_poll_req, struct zzb_node *, const struct 
 DECLARE_FAKE_VALUE_FUNC(int, zzb_mlme_set_channel, struct zzb_node *, uint8_t);
 DECLARE_FAKE_VOID_FUNC(zzb_nlme_leave_conf, struct zzb_node *, uint8_t);
 DECLARE_FAKE_VOID_FUNC(zzb_nlme_leave_ind, struct zzb_node *, uint64_t, bool);
+DECLARE_FAKE_VOID_FUNC(zzb_nlme_child_leave_ind, struct zzb_node *, uint16_t, uint64_t, bool);
+DECLARE_FAKE_VALUE_FUNC(bool, zzb_nlme_group_member, struct zzb_node *, uint16_t);
+DECLARE_FAKE_VALUE_FUNC(int, zzb_mlme_start_req, struct zzb_node *);
+DECLARE_FAKE_VOID_FUNC(zzb_mlme_set_assoc_permit, struct zzb_node *, bool);
+DECLARE_FAKE_VOID_FUNC(zzb_mlme_set_beacon_payload, struct zzb_node *, const uint8_t *, size_t);
+DECLARE_FAKE_VALUE_FUNC(int, zzb_mlme_assoc_rsp, struct zzb_node *, uint64_t, uint16_t,
+			     enum zzb_mac_status);
+DECLARE_FAKE_VALUE_FUNC(int, zzb_mac_add_child, struct zzb_node *, uint16_t);
+DECLARE_FAKE_VOID_FUNC(zzb_mac_remove_child, struct zzb_node *, uint16_t);
+DECLARE_FAKE_VOID_FUNC(zzb_mac_stop_parent, struct zzb_node *);
+DECLARE_FAKE_VOID_FUNC(zzb_nlme_join_ind, struct zzb_node *, uint16_t, uint64_t, uint8_t,
+		       enum zzb_nwk_join_method, bool);
 
 /* Copy of a frame passed to MCPS-DATA.request or NLDE-DATA.indication */
 struct frame_copy {
@@ -41,7 +53,7 @@ struct frame_copy {
 };
 
 /* By default the zzb_mcps_data_req() fake takes the buffer and copies the frame here */
-extern struct frame_copy sent[8];
+extern struct frame_copy sent[16];
 extern struct frame_copy data_ind;
 
 /* Coordinator of the last MLME-ASSOCIATE.request and MLME-POLL.request */
@@ -96,6 +108,9 @@ void pair_nodes(struct zzb_node *child, struct zzb_node *parent);
 /* MAC flags of the frames that receive() and receive_frame() pass; reset_fakes() clears them */
 extern uint8_t receive_flags;
 
+/* RSSI of these frames; reset_fakes() sets -60 dBm */
+extern int8_t receive_rssi;
+
 /* Passes frame to node as MCPS-DATA.indication from the MAC source address src */
 void receive(struct zzb_node *node, const uint8_t *frame, size_t len, uint16_t src);
 
@@ -107,6 +122,9 @@ void receive_frame(struct zzb_node *node, struct zzb_node *sender, const struct 
 		   const uint8_t *payload, size_t len);
 void receive_cmd(struct zzb_node *node, struct zzb_node *sender, const struct zzb_nwk_hdr *hdr,
 		 const struct zzb_nwk_cmd *cmd);
+
+/* Passes MCPS-DATA.confirm of a frame with handle to node */
+void mcps_data_conf(struct zzb_node *node, uint8_t handle, enum zzb_mac_status status);
 
 /* Passes a beacon from short_addr in PAN pan_id as MLME-BEACON-NOTIFY.indication */
 void notify_beacon(struct zzb_node *node, const struct zzb_nwk_beacon *beacon, uint16_t pan_id,

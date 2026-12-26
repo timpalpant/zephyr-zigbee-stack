@@ -35,8 +35,7 @@ static void end_rejoin(struct zzb_node *node, uint8_t status)
 	zzb_nlme_join_conf(node, status);
 }
 
-/* R22 3.6.1.4.2: a random address excluding 0x0000 */
-static uint16_t random_addr(void)
+uint16_t zzb_nwk_random_addr(void)
 {
 	uint16_t addr;
 
@@ -74,7 +73,7 @@ static int send_request(struct zzb_node *node, struct zzb_nwk_neighbor *nb)
 
 	/* The rejoin response is addressed to it */
 	if (nwk->nib.short_addr >= FIRST_SPECIAL_ADDR) {
-		zzb_nlme_set_short_addr(node, random_addr());
+		zzb_nlme_set_short_addr(node, zzb_nwk_random_addr());
 	}
 
 	return zzb_nwk_send_cmd(node, &hdr, &cmd, nb->short_addr, true);

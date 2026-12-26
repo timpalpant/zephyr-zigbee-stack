@@ -5,6 +5,7 @@
 #include <zephyr/sys/byteorder.h>
 
 #include "aps/frame.h"
+#include "sec/ccm.h"
 
 /* Frame control field */
 #define FCF_TYPE     GENMASK(1, 0)
@@ -16,6 +17,9 @@
 
 /* Extended frame control field: fragmentation in bits 0-1, the other bits reserved */
 #define EXT_FCF_FRAGMENTATION GENMASK(1, 0)
+
+/* A tunneled frame: APS header, auxiliary header with the extended nonce, command ID and MIC */
+#define TUNNELED_MIN_LEN (2 + 13 + 1 + ZZB_SEC_MIC_LEN)
 
 static bool has_dst_ep(const struct zzb_aps_hdr *hdr)
 {
@@ -162,16 +166,25 @@ static int request_key_len(uint8_t type)
 	}
 }
 
-/* Payload length; p points to the payload of a received command with at least one octet */
-static int payload_len(uint8_t id, const uint8_t *p)
+/*
+ * Payload length of a received command; p points to the payload of len octets, at least one. The
+ * length of Tunnel is that of the frame.
+ */
+static int payload_len(uint8_t id, const uint8_t *p, size_t len)
 {
 	switch (id) {
 	case ZZB_APS_CMD_TRANSPORT_KEY:
 		return transport_key_len(p[0]);
+	case ZZB_APS_CMD_UPDATE_DEVICE:
+		return 8 + 2 + 1;
+	case ZZB_APS_CMD_REMOVE_DEVICE:
+		return 8;
 	case ZZB_APS_CMD_REQUEST_KEY:
 		return request_key_len(p[0]);
 	case ZZB_APS_CMD_SWITCH_KEY:
 		return 1;
+	case ZZB_APS_CMD_TUNNEL:
+		return MAX(len, 8 + TUNNELED_MIN_LEN);
 	case ZZB_APS_CMD_VERIFY_KEY:
 		return 1 + 8 + ZZB_SEC_KEY_LEN;
 	case ZZB_APS_CMD_CONFIRM_KEY:
@@ -213,6 +226,14 @@ size_t zzb_aps_cmd_write(const struct zzb_aps_cmd *cmd, uint8_t *p)
 	switch (cmd->id) {
 	case ZZB_APS_CMD_TRANSPORT_KEY:
 		return 1 + write_transport_key(cmd, q);
+	case ZZB_APS_CMD_UPDATE_DEVICE:
+		sys_put_le64(cmd->update_device.ext_addr, q);
+		sys_put_le16(cmd->update_device.short_addr, q + 8);
+		q[10] = cmd->update_device.status;
+		return 1 + 11;
+	case ZZB_APS_CMD_REMOVE_DEVICE:
+		sys_put_le64(cmd->remove_device, q);
+		return 1 + 8;
 	case ZZB_APS_CMD_REQUEST_KEY:
 		q[0] = cmd->request_key.type;
 		if (cmd->request_key.type == ZZB_APS_REQUEST_APP_LINK) {
@@ -222,6 +243,10 @@ size_t zzb_aps_cmd_write(const struct zzb_aps_cmd *cmd, uint8_t *p)
 	case ZZB_APS_CMD_SWITCH_KEY:
 		q[0] = cmd->switch_key_seq;
 		return 2;
+	case ZZB_APS_CMD_TUNNEL:
+		sys_put_le64(cmd->tunnel.dst, q);
+		memcpy(q + 8, cmd->tunnel.frame, cmd->tunnel.len);
+		return 1 + 8 + cmd->tunnel.len;
 	case ZZB_APS_CMD_VERIFY_KEY:
 		q[0] = cmd->verify_key.type;
 		sys_put_le64(cmd->verify_key.src, q + 1);
@@ -267,7 +292,7 @@ int zzb_aps_cmd_parse(const uint8_t *p, size_t len, struct zzb_aps_cmd *cmd)
 		return -EINVAL;
 	}
 
-	plen = payload_len(p[0], q);
+	plen = payload_len(p[0], q, len - 1);
 	if (plen < 0) {
 		return plen;
 	}
@@ -284,6 +309,14 @@ int zzb_aps_cmd_parse(const uint8_t *p, size_t len, struct zzb_aps_cmd *cmd)
 	case ZZB_APS_CMD_TRANSPORT_KEY:
 		parse_transport_key(q, cmd);
 		break;
+	case ZZB_APS_CMD_UPDATE_DEVICE:
+		cmd->update_device.ext_addr = sys_get_le64(q);
+		cmd->update_device.short_addr = sys_get_le16(q + 8);
+		cmd->update_device.status = q[10];
+		break;
+	case ZZB_APS_CMD_REMOVE_DEVICE:
+		cmd->remove_device = sys_get_le64(q);
+		break;
 	case ZZB_APS_CMD_REQUEST_KEY:
 		cmd->request_key.type = q[0];
 		if (cmd->request_key.type == ZZB_APS_REQUEST_APP_LINK) {
@@ -292,6 +325,11 @@ int zzb_aps_cmd_parse(const uint8_t *p, size_t len, struct zzb_aps_cmd *cmd)
 		break;
 	case ZZB_APS_CMD_SWITCH_KEY:
 		cmd->switch_key_seq = q[0];
+		break;
+	case ZZB_APS_CMD_TUNNEL:
+		cmd->tunnel.dst = sys_get_le64(q);
+		cmd->tunnel.frame = q + 8;
+		cmd->tunnel.len = plen - 8;
 		break;
 	case ZZB_APS_CMD_VERIFY_KEY:
 		cmd->verify_key.type = q[0];

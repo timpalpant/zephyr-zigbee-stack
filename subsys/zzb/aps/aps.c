@@ -142,9 +142,8 @@ void zzb_nlde_data_ind(struct zzb_node *node, struct net_buf *buf, uint16_t dst_
 		net_buf_unref(buf);
 	} else if (rx.hdr.type == ZZB_APS_FRAME_CMD) {
 		zzb_aps_dup_add(node, src_addr, rx.hdr.counter);
-		/* The command holds no pointers into the frame */
-		net_buf_unref(buf);
 		zzb_aps_cmd_process(node, &rx, &cmd);
+		net_buf_unref(buf);
 	} else {
 		zzb_aps_dup_add(node, src_addr, rx.hdr.counter);
 		deliver(node, buf, &rx, hdr_len);

@@ -106,7 +106,7 @@ west twister -T tests -p native_sim -p native_sim/native/64
 |---|---|
 | End device | Supported |
 | Sleepy end device | Supported |
-| Router | Planned |
+| Router | Tested in simulation, not yet on hardware |
 | Coordinator | Planned |
 | Trust center | Planned |
 | Network co-processor | Planned |
@@ -115,9 +115,9 @@ west twister -T tests -p native_sim -p native_sim/native/64
 
 | Layer | Supported |
 |---|---|
-| MAC | Device side of IEEE 802.15.4-2011: active scan, association, data poll, retries |
-| NWK | Network discovery, join, secure and trust center rejoin, leave, end device timeout, parent loss recovery |
-| APS | Acknowledged delivery, duplicate rejection, binding and group tables, link key security |
+| MAC | Device side of IEEE 802.15.4-2011: active scan, association, data poll, retries. Parent side: beacons, association response, indirect transmission |
+| NWK | Network discovery, join, secure and trust center rejoin, leave, end device timeout, parent loss recovery. Router: link status, route discovery, source routes, broadcast relay, address conflicts |
+| APS | Acknowledged delivery, duplicate rejection, binding and group tables, link key security. Router: Update Device, Tunnel |
 | Security | Centralized security, install codes, trust center link key exchange, PSA Crypto |
 | ZDO | Discovery, binding and management requests, channel change |
 | BDB | Initialization, network steering, finding & binding, resets, rejoin after parent loss |
@@ -139,11 +139,11 @@ west twister -T tests -p native_sim -p native_sim/native/64
 
 OTA Upgrade has a client only. Basic, Power Configuration, Device Temperature Configuration, On/Off Switch Configuration, Binary Input, Ballast Configuration and Thermostat User Interface Configuration have a server only. The other clusters have both.
 
-Device types: all types of the Device Type Library rev 2 except the Range Extender, which needs the router role.
+Device types: all types of the Device Type Library rev 2.
 
 ### Not supported
 
-- Router, coordinator, trust center and network co-processor roles (planned).
+- Coordinator, trust center and network co-processor roles (planned).
 - Zigbee R23 features, Sub-GHz, touchlink, Green Power, Zigbee Direct.
 - APS fragmentation and distributed security.
 - EmberZNet (EZSP) coordinators are not checked yet.

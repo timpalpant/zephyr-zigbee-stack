@@ -10,6 +10,7 @@
 #include <zephyr/sys/util_macro.h>
 
 struct zzb_node;
+struct zzb_nwk_neighbor;
 
 /* The cluster of a response is the cluster of its request with bit 15 set (R22 2.4.4.1) */
 #define ZZB_ZDP_RSP BIT(15)
@@ -28,6 +29,7 @@ enum zzb_zdp_cluster {
 	ZZB_ZDP_BIND_REQ = 0x0021,
 	ZZB_ZDP_UNBIND_REQ = 0x0022,
 	ZZB_ZDP_MGMT_LQI_REQ = 0x0031,
+	ZZB_ZDP_MGMT_RTG_REQ = 0x0032,
 	ZZB_ZDP_MGMT_BIND_REQ = 0x0033,
 	ZZB_ZDP_MGMT_LEAVE_REQ = 0x0034,
 	ZZB_ZDP_MGMT_PERMIT_JOINING_REQ = 0x0036,
@@ -44,6 +46,7 @@ enum zzb_zdp_status {
 	ZZB_ZDP_NOT_SUPPORTED = 0x84,
 	ZZB_ZDP_TIMEOUT = 0x85,
 	ZZB_ZDP_NO_ENTRY = 0x88,
+	ZZB_ZDP_NO_DESCRIPTOR = 0x89,
 	ZZB_ZDP_TABLE_FULL = 0x8c,
 };
 
@@ -78,6 +81,9 @@ struct zzb_zdo {
 	struct zzb_zdo_transaction transactions[CONFIG_ZZB_ZDO_TRANSACTION_COUNT];
 	/* Ends the waits of the transactions */
 	struct k_work_delayable client_timer;
+	/* apsParentAnnounceTimer, and the first neighbor entry of the next Parent_annce */
+	struct k_work_delayable parent_timer;
+	size_t parent_next;
 };
 
 /* A received request */
@@ -116,6 +122,7 @@ void zzb_zdo_serve_match_desc(struct zzb_node *node, const struct zzb_zdo_req *r
 
 /* Server of the management requests */
 void zzb_zdo_serve_mgmt_lqi(struct zzb_node *node, const struct zzb_zdo_req *req);
+void zzb_zdo_serve_mgmt_rtg(struct zzb_node *node, const struct zzb_zdo_req *req);
 void zzb_zdo_serve_mgmt_bind(struct zzb_node *node, const struct zzb_zdo_req *req);
 void zzb_zdo_serve_mgmt_permit_joining(struct zzb_node *node, const struct zzb_zdo_req *req);
 void zzb_zdo_serve_mgmt_leave(struct zzb_node *node, const struct zzb_zdo_req *req);
@@ -183,6 +190,28 @@ int zzb_zdo_device_annce_req(struct zzb_node *node);
  * an error of zzb_zdo_send().
  */
 int zzb_zdo_mgmt_permit_joining_req(struct zzb_node *node, uint8_t duration, bool tc_significance);
+
+/*
+ * Announces the end device children after a restart of a router with Parent_annce broadcasts
+ * (R22 2.4.3.1.12), the first after 10 to 20 s
+ */
+void zzb_zdo_parent_annce_start(struct zzb_node *node);
+
+/* The parent side of ZDO. Built with CONFIG_ZZB_ROUTER_CAPABLE. */
+
+void zzb_zdo_parent_init(struct zzb_node *node);
+
+/* The child that has the network key with a network or an IEEE address, or NULL */
+struct zzb_nwk_neighbor *zzb_zdo_child_short(struct zzb_node *node, uint16_t short_addr);
+struct zzb_nwk_neighbor *zzb_zdo_child_ext(struct zzb_node *node, uint64_t ext_addr);
+
+/* Writes the network addresses of up to max children from index start and returns their number */
+uint8_t zzb_zdo_put_children(struct zzb_node *node, uint8_t start, uint8_t *p, uint8_t max);
+
+void zzb_zdo_serve_parent_annce(struct zzb_node *node, const struct zzb_zdo_req *req);
+
+/* Handles a received Parent_annce_rsp */
+void zzb_zdo_parent_annce_rsp(struct zzb_node *node, const struct zzb_zdo_req *rsp);
 
 void zzb_zdo_client_init(struct zzb_node *node);
 

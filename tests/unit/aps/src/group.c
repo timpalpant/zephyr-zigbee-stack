@@ -36,11 +36,15 @@ ZTEST(zzb_aps_group, test_add_and_remove)
 	zassert_true(zzb_aps_group_member(node, 0x0001, 1));
 	zassert_true(zzb_aps_group_member(node, 0x0001, 2));
 	zassert_false(zzb_aps_group_member(node, 0x0002, 1));
+	zassert_true(zzb_nlme_group_member(node, 0x0001));
+	zassert_false(zzb_nlme_group_member(node, 0x0002));
 
 	zassert_ok(zzb_apsme_remove_group(node, 0x0001, 1));
 	zassert_false(zzb_aps_group_member(node, 0x0001, 1));
 	zassert_true(zzb_aps_group_member(node, 0x0001, 2));
 	zassert_equal(zzb_apsme_remove_group(node, 0x0001, 1), -ENOENT);
+	zassert_ok(zzb_apsme_remove_group(node, 0x0001, 2));
+	zassert_false(zzb_nlme_group_member(node, 0x0001));
 }
 
 /* R22 2.2.4.5.5: only the memberships of the endpoint go */

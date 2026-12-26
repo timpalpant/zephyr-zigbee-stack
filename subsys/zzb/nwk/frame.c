@@ -5,6 +5,7 @@
 #include <zephyr/sys/byteorder.h>
 
 #include "nwk/frame.h"
+#include "nwk/nwk.h"
 
 /* Frame control field */
 #define FCF_TYPE    GENMASK(1, 0)
@@ -179,6 +180,10 @@ static size_t payload_len(const struct zzb_nwk_cmd *cmd)
 		return 7 + ((cmd->route_reply.options & ZZB_NWK_ROUTE_REPLY_ORIG_IEEE) ? 8 : 0) +
 		       ((cmd->route_reply.options & ZZB_NWK_ROUTE_REPLY_RESP_IEEE) ? 8 : 0);
 	case ZZB_NWK_CMD_NWK_STATUS:
+		if (cmd->nwk_status.code == ZZB_NWK_CODE_UNKNOWN_CMD) {
+			return 2;
+		}
+
 		return cmd->nwk_status.has_addr ? 3 : 1;
 	case ZZB_NWK_CMD_ROUTE_RECORD:
 		return 1 + 2 * cmd->route_record.count;
@@ -227,7 +232,9 @@ size_t zzb_nwk_cmd_write(const struct zzb_nwk_cmd *cmd, uint8_t *p)
 		break;
 	case ZZB_NWK_CMD_NWK_STATUS:
 		q[0] = cmd->nwk_status.code;
-		if (cmd->nwk_status.has_addr) {
+		if (cmd->nwk_status.code == ZZB_NWK_CODE_UNKNOWN_CMD) {
+			q[1] = cmd->nwk_status.cmd_id;
+		} else if (cmd->nwk_status.has_addr) {
 			sys_put_le16(cmd->nwk_status.addr, q + 1);
 		}
 		break;
@@ -338,6 +345,14 @@ int zzb_nwk_cmd_parse(const uint8_t *p, size_t len, struct zzb_nwk_cmd *cmd)
 		break;
 	case ZZB_NWK_CMD_NWK_STATUS:
 		cmd->nwk_status.code = q[0];
+		if (q[0] == ZZB_NWK_CODE_UNKNOWN_CMD) {
+			if (len < 3) {
+				return -EINVAL;
+			}
+			cmd->nwk_status.has_addr = false;
+			cmd->nwk_status.cmd_id = q[1];
+			break;
+		}
 		cmd->nwk_status.has_addr = len >= 4;
 		if (cmd->nwk_status.has_addr) {
 			cmd->nwk_status.addr = sys_get_le16(q + 1);

@@ -149,6 +149,52 @@ ZTEST(zzb_nwk_status, test_address_conflict_is_reported)
 	zassert_equal(zzb_nlme_nwk_status_ind_fake.arg2_val, CHILD_SHORT);
 }
 
+/* R22 3.6.1.9: Device_annce verifies the address too */
+ZTEST(zzb_nwk_status, test_address_of_another_device)
+{
+	zzb_nwk_verify_addr(child, CHILD_SHORT, child->eui64);
+	zzb_nwk_verify_addr(child, CHILD_SHORT + 1, OTHER_EUI64);
+	zassert_equal(zzb_nlme_nwk_status_ind_fake.call_count, 0);
+	zzb_nwk_verify_addr(child, CHILD_SHORT, OTHER_EUI64);
+	zassert_equal(zzb_nlme_nwk_status_ind_fake.call_count, 1);
+	zassert_equal(zzb_nlme_nwk_status_ind_fake.arg1_val, ZZB_NWK_CODE_ADDR_CONFLICT);
+	zassert_equal(zzb_mcps_data_req_fake.call_count, 1);
+}
+
+ZTEST(zzb_nwk_status, test_parent_with_a_new_address)
+{
+	uint8_t rec[ZZB_BUF_SIZE];
+
+	zzb_nwk_verify_addr(child, 0x4321, parent->eui64);
+	zassert_equal(zzb_nwk_neighbor_parent(child)->short_addr, 0x4321);
+	zassert_true(load_record("nwk/net", rec, sizeof(rec)) > 0);
+	zassert_equal(sys_get_le16(rec + NET_PARENT_SHORT), 0x4321);
+	zassert_equal(zzb_nlme_nwk_status_ind_fake.call_count, 0);
+}
+
+/* R22 3.6.13 */
+ZTEST(zzb_nwk_status, test_unknown_command)
+{
+	static const uint8_t unknown[] = {0x42, 0x01};
+	struct zzb_nwk_hdr hdr = cmd_hdr(CHILD_SHORT, ZZB_NWK_SECURITY);
+	struct zzb_nwk_cmd cmd;
+
+	receive_frame(child, parent, &hdr, unknown, sizeof(unknown));
+	zassert_equal(zzb_mcps_data_req_fake.call_count, 1);
+	zassert_equal(sent[0].meta.dst.short_addr, PARENT_SHORT);
+	zassert_equal(sent[0].meta.flags, ZZB_FRAME_ACK_REQ);
+	parse_sent_cmd(0, parent, &hdr, &cmd);
+	zassert_equal(hdr.dst, PARENT_SHORT);
+	zassert_equal(cmd.id, ZZB_NWK_CMD_NWK_STATUS);
+	zassert_equal(cmd.nwk_status.code, ZZB_NWK_CODE_UNKNOWN_CMD);
+	zassert_equal(cmd.nwk_status.cmd_id, 0x42);
+
+	/* Not for a broadcast */
+	hdr = cmd_hdr(0xfffd, ZZB_NWK_SECURITY);
+	receive_frame(child, parent, &hdr, unknown, sizeof(unknown));
+	zassert_equal(zzb_mcps_data_req_fake.call_count, 1);
+}
+
 ZTEST(zzb_nwk_status, test_matching_or_unchecked_addresses_pass)
 {
 	receive_data(child->eui64);
@@ -213,14 +259,14 @@ ZTEST(zzb_nwk_status, test_rejoin_response_from_another_router_is_ignored)
 static void fail_transmissions(int count)
 {
 	for (int i = 0; i < count; i++) {
-		zzb_mcps_data_conf(child, HANDLE, ZZB_MAC_STATUS_NO_ACK);
+		mcps_data_conf(child, HANDLE, ZZB_MAC_STATUS_NO_ACK);
 	}
 }
 
 ZTEST(zzb_nwk_status, test_parent_link_failure_after_failed_transmissions)
 {
 	fail_transmissions(CONFIG_ZZB_NWK_PARENT_FAILURES - 1);
-	zzb_mcps_data_conf(child, HANDLE, ZZB_MAC_STATUS_CHANNEL_ACCESS_FAILURE);
+	mcps_data_conf(child, HANDLE, ZZB_MAC_STATUS_CHANNEL_ACCESS_FAILURE);
 	zassert_equal(zzb_nlme_nwk_status_ind_fake.call_count, 0);
 
 	fail_transmissions(1);
@@ -238,7 +284,7 @@ ZTEST(zzb_nwk_status, test_parent_link_failure_after_failed_transmissions)
 ZTEST(zzb_nwk_status, test_successful_transmission_resets_the_count)
 {
 	fail_transmissions(CONFIG_ZZB_NWK_PARENT_FAILURES - 1);
-	zzb_mcps_data_conf(child, 0xf0 | ZZB_NWK_CMD_ED_TIMEOUT_REQ, ZZB_MAC_STATUS_SUCCESS);
+	mcps_data_conf(child, 0xf0 | ZZB_NWK_CMD_ED_TIMEOUT_REQ, ZZB_MAC_STATUS_SUCCESS);
 	fail_transmissions(CONFIG_ZZB_NWK_PARENT_FAILURES - 1);
 	zzb_mlme_poll_conf(child, ZZB_MAC_STATUS_NO_DATA);
 	fail_transmissions(CONFIG_ZZB_NWK_PARENT_FAILURES - 2);

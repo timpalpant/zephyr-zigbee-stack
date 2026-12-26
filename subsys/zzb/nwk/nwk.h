@@ -28,17 +28,33 @@ struct zzb_node;
 /* MSDU handles from 0xf0 belong to NWK command frames: 0xf0 | command identifier */
 #define ZZB_NWK_CMD_HANDLE 0xf0
 
+/* The handle of a frame that NWK relays or repeats */
+#define ZZB_NWK_RELAY_HANDLE ZZB_NWK_CMD_HANDLE
+
 /* nwkNetworkBroadcastDeliveryTime at 2.4 GHz (R22 3.5.2.1) */
 #define ZZB_NWK_BROADCAST_DELIVERY_MS 9000
 
-/* Default radius: 2 * nwkMaxDepth (15 for the Zigbee PRO stack profile) */
-#define ZZB_NWK_DEFAULT_RADIUS 30
+/* nwkMaxDepth of the Zigbee PRO stack profile, and the default radius of twice its value */
+#define ZZB_NWK_MAX_DEPTH      15
+#define ZZB_NWK_DEFAULT_RADIUS (2 * ZZB_NWK_MAX_DEPTH)
 
 /* Capability Information (R22 Table 3-62) */
 #define ZZB_NWK_CAP_ROUTER     BIT(1)
 #define ZZB_NWK_CAP_MAINS      BIT(2)
 #define ZZB_NWK_CAP_RX_ON_IDLE BIT(3)
 #define ZZB_NWK_CAP_ALLOC_ADDR BIT(7)
+
+/* The device timeout of R22 Table 3.52 in seconds, for the values 0 to 14 */
+#define ZZB_NWK_ED_TIMEOUT_S(timeout) ((timeout) == 0 ? 10 : 60 * BIT(timeout))
+#define ZZB_NWK_ED_TIMEOUT_MAX        14
+/* nwkEndDeviceTimeoutDefault, 256 minutes */
+#define ZZB_NWK_ED_TIMEOUT_DEFAULT    8
+
+/* Status of the End Device Timeout Response */
+enum zzb_nwk_ed_timeout_status {
+	ZZB_NWK_ED_TIMEOUT_SUCCESS = 0x00,
+	ZZB_NWK_ED_TIMEOUT_INCORRECT_VALUE = 0x01,
+};
 
 /* nwkParentInformation (R22 Table 3-55) */
 #define ZZB_NWK_PARENT_POLL_KEEPALIVE       BIT(0)
@@ -50,6 +66,12 @@ static inline bool zzb_nwk_is_broadcast(uint16_t addr)
 	return addr == 0xffff || addr == 0xfffd || addr == 0xfffc || addr == 0xfffb;
 }
 
+/* Whether the destination is a broadcast address or, in a multicast frame, a group */
+static inline bool zzb_nwk_is_group(const struct zzb_nwk_hdr *hdr)
+{
+	return (hdr->flags & ZZB_NWK_MULTICAST) || zzb_nwk_is_broadcast(hdr->dst);
+}
+
 /* NWK layer status values (R22 Table 3-73) */
 enum zzb_nwk_status {
 	ZZB_NWK_STATUS_SUCCESS = 0x00,
@@ -57,13 +79,22 @@ enum zzb_nwk_status {
 	ZZB_NWK_STATUS_NOT_PERMITTED = 0xc3,
 	ZZB_NWK_STATUS_UNKNOWN_DEVICE = 0xc8,
 	ZZB_NWK_STATUS_NO_NETWORKS = 0xca,
+	ZZB_NWK_STATUS_ROUTE_ERROR = 0xd0,
 };
 
 /* Status codes of the network status command and NLME-NWK-STATUS.indication (R22 Table 3-51) */
 enum zzb_nwk_status_code {
+	ZZB_NWK_CODE_NO_ROUTE = 0x00,
+	ZZB_NWK_CODE_TREE_LINK_FAILURE = 0x01,
+	/* Non-tree link failure */
+	ZZB_NWK_CODE_LINK_FAILURE = 0x02,
+	ZZB_NWK_CODE_INDIRECT_EXPIRY = 0x06,
 	ZZB_NWK_CODE_PARENT_LINK_FAILURE = 0x09,
+	ZZB_NWK_CODE_SRC_ROUTE_FAILURE = 0x0b,
+	ZZB_NWK_CODE_MANY_TO_ONE_FAILURE = 0x0c,
 	ZZB_NWK_CODE_ADDR_CONFLICT = 0x0d,
 	ZZB_NWK_CODE_ADDR_UPDATE = 0x10,
+	ZZB_NWK_CODE_UNKNOWN_CMD = 0x13,
 };
 
 /* Entry of nwkSecurityMaterialSet */
@@ -86,6 +117,8 @@ struct zzb_nib {
 	uint64_t ext_pan_id;
 	uint8_t seq;
 	uint8_t update_id;
+	/* Hops to the coordinator when the node joined, at most ZZB_NWK_MAX_DEPTH */
+	uint8_t depth;
 	uint8_t capability;
 	uint8_t parent_info;
 	/* The channel of the network, as in nwkMacInterfaceTable */
@@ -118,7 +151,24 @@ struct zzb_nwk_neighbor {
 	uint16_t short_addr;
 	enum zzb_nwk_device_type device_type;
 	enum zzb_nwk_relationship relationship;
+	/* Capability Information of a child, and its receiver on when idle bit */
+	uint8_t capability;
+	bool rx_on_when_idle;
+	/* Device timeout of a child (R22 Table 3.52), and k_uptime_get() at its end */
+	uint8_t timeout;
+	int64_t expires;
+	/* The child has sent a frame since the router started (Keepalive Received) */
+	bool alive;
+	/* A leave command is on its way to the child */
+	bool leaving;
 	uint8_t lqi;
+	/* Average RSSI in 1/8 dBm; 0 without a measurement */
+	int16_t rssi;
+	/* A router neighbor: Outgoing Cost, and k_uptime_get() at which its link status is too old */
+	uint8_t out_cost;
+	int64_t link_expires;
+	/* Consecutive transmissions without an ACK */
+	uint8_t tx_failures;
 	/* Lowest accepted incoming frame counter per key slot (R22 4.3.1.2 step 6) */
 	uint32_t in_fc[2];
 	/* Network discovery fields (R22 Table 3-64), from the beacon of a router */
@@ -128,6 +178,69 @@ struct zzb_nwk_neighbor {
 	bool permit_join;
 	bool potential_parent;
 };
+
+/* Broadcast transaction record (R22 Table 3-70); expires is an uptime in ms, 0 without a record */
+struct zzb_nwk_btr {
+	uint16_t src;
+	uint8_t seq;
+	int64_t expires;
+};
+
+/* A frame that a router broadcasts again */
+struct zzb_nwk_rebroadcast {
+	/* The NWK frame without security, or NULL in a free entry */
+	struct net_buf *frame;
+	uint16_t src;
+	uint8_t seq;
+	/* Transmissions left, the time of the next one and their interval */
+	uint8_t left;
+	int64_t due;
+	uint16_t interval_ms;
+	/* The repetitions end when all router neighbors, one bit per entry, have relayed the frame */
+	bool passive_ack;
+	bool sent;
+	uint8_t relayed[DIV_ROUND_UP(CONFIG_ZZB_NEIGHBOR_COUNT, 8)];
+};
+
+/* Route table entry (R22 Table 3-66); the table holds only active routes */
+struct zzb_nwk_route {
+	bool in_use;
+	uint16_t dst;
+	uint16_t next_hop;
+	/* k_uptime_get() of the last frame */
+	int64_t used;
+	/* From a many-to-one route request of a concentrator, which can have no route cache */
+	bool many_to_one;
+	bool no_cache;
+	/* A route record goes before the next data frame */
+	bool record_required;
+};
+
+/* Route discovery table entry (R22 Table 3-68); expires is an uptime in ms */
+struct zzb_nwk_discovery {
+	uint16_t orig;
+	uint8_t id;
+	uint16_t dst;
+	/* The previous hop of the best request */
+	uint16_t sender;
+	uint8_t forward_cost;
+	uint8_t residual_cost;
+	int64_t expires;
+};
+
+/* A frame that waits for a route: the NWK frame without security, or NULL in a free entry */
+struct zzb_nwk_pending {
+	struct net_buf *frame;
+	uint16_t dst;
+	int64_t expires;
+};
+
+/* The size of a table that only a router has */
+#define ZZB_NWK_ROUTER_TABLE(count) COND_CODE_1(CONFIG_ZZB_ROUTER_CAPABLE, (count), (0))
+
+/* Frames that wait to be broadcast again or for a route, together below half of the buffers */
+#define ZZB_NWK_REBROADCAST_COUNT ZZB_NWK_ROUTER_TABLE(CONFIG_ZZB_BUF_COUNT / 4)
+#define ZZB_NWK_PENDING_COUNT     ZZB_NWK_ROUTER_TABLE(CONFIG_ZZB_BUF_COUNT / 6)
 
 /* Network descriptor of NLME-NETWORK-DISCOVERY.confirm (R22 Table 3-12) */
 struct zzb_nwk_network {
@@ -195,6 +308,27 @@ struct zzb_nwk {
 	int64_t poll_last;
 	int64_t fast_poll_end;
 	uint8_t poll_holds;
+	struct zzb_nwk_btr btt[CONFIG_ZZB_NWK_BTT_COUNT];
+	/* NLME-START-ROUTER.request has started the node, at the uptime started_at */
+	bool started;
+	int64_t started_at;
+	/* The sender of the current frame, verified by a router that has no entry for it */
+	struct zzb_nwk_neighbor stranger;
+	/* Removes children whose timeout has ended */
+	struct k_work_delayable aging;
+	/* Ends permit joining */
+	struct k_work_delayable permit_timer;
+	/* Sends the link status */
+	struct k_work_delayable link_timer;
+	int64_t link_sent;
+	struct zzb_nwk_rebroadcast rebroadcasts[ZZB_NWK_REBROADCAST_COUNT];
+	struct k_work_delayable bcast_timer;
+	struct zzb_nwk_route routes[ZZB_NWK_ROUTER_TABLE(CONFIG_ZZB_NWK_ROUTE_COUNT)];
+	struct zzb_nwk_discovery discoveries[ZZB_NWK_ROUTER_TABLE(CONFIG_ZZB_NWK_DISCOVERY_COUNT)];
+	/* The identifier of the last route request */
+	uint8_t rreq_id;
+	struct zzb_nwk_pending pending[ZZB_NWK_PENDING_COUNT];
+	struct k_work_delayable route_timer;
 };
 
 /* Clears the NWK state. The NIB has no PAN ID, no network address and a random sequence number. */
@@ -288,7 +422,8 @@ int zzb_nwk_addr_map_load(struct zzb_node *node, int index, size_t len, settings
 /*
  * NLDE-DATA.request. buf holds the NSDU after ZZB_NLDE_HEADROOM bytes of headroom, and its
  * metadata the NSDU handle. Radius 0 selects ZZB_NWK_DEFAULT_RADIUS. The frame goes to the
- * neighbor with the network address dst_addr, otherwise to the parent. Returns -EINVAL for a
+ * neighbor with the network address dst_addr, otherwise to the parent, and on a started router
+ * over a route. Returns -EINVAL for a
  * reserved destination or a handle from ZZB_NWK_CMD_HANDLE, -EBUSY while an NLME procedure runs,
  * -ENOTCONN without a network address or a parent, -EMSGSIZE without the headroom, or an error of
  * zzb_nwk_secure() or MCPS-DATA.request.
@@ -296,8 +431,8 @@ int zzb_nwk_addr_map_load(struct zzb_node *node, int index, size_t len, settings
 int zzb_nlde_data_req(struct zzb_node *node, struct net_buf *buf, uint16_t dst_addr, uint8_t radius,
 		      bool secure);
 
-/* Defined by APS. status is the status of MCPS-DATA.confirm. */
-void zzb_nlde_data_conf(struct zzb_node *node, uint8_t handle, enum zzb_mac_status status);
+/* Defined by APS. status is the status of MCPS-DATA.confirm or ROUTE_ERROR. */
+void zzb_nlde_data_conf(struct zzb_node *node, uint8_t handle, uint8_t status);
 
 /* Defined by APS. buf holds the NSDU, and its metadata the LQI. */
 void zzb_nlde_data_ind(struct zzb_node *node, struct net_buf *buf, uint16_t dst_addr,
@@ -315,7 +450,8 @@ int zzb_nwk_secure(struct zzb_node *node, struct net_buf *buf, size_t hdr_len);
  * Verifies and decrypts a frame in place (R22 4.3.1.2), then removes the auxiliary header and the
  * MIC. Returns -EINVAL for a malformed auxiliary header or one without the network key identifier
  * and extended nonce, -EALREADY for a stale frame counter, -ENOENT if the key or the sender is not
- * known, or -EBADMSG if the MIC does not match.
+ * known, or -EBADMSG if the MIC does not match. A router records a sender that is not known in
+ * nwk.stranger.
  */
 int zzb_nwk_unsecure(struct zzb_node *node, struct net_buf *buf, size_t hdr_len);
 
@@ -351,11 +487,38 @@ int zzb_nlme_join_req(struct zzb_node *node, uint64_t ext_pan_id, enum zzb_nwk_j
 void zzb_nlme_join_conf(struct zzb_node *node, uint8_t status);
 
 /*
- * NLME-LEAVE.request of an end device, which removes itself and has no children. Returns -EBUSY
- * while an NLME procedure runs, -ENOTCONN off a network or without a parent, or an error of
- * zzb_nwk_send_cmd(), -ENOENT without a network key.
+ * NLME-START-ROUTER.request: the node answers beacon requests and accepts children. Returns
+ * -ENOTSUP on a node that is not a router, -EBUSY while an NLME procedure runs, -ENOTCONN off a
+ * network or without a network key, or an error of MLME-START.request.
+ */
+int zzb_nlme_start_router_req(struct zzb_node *node);
+
+/*
+ * NLME-PERMIT-JOINING.request for duration seconds; 0 ends it and 0xff has no time limit. Returns
+ * -ENOTCONN on a router that is not started.
+ */
+int zzb_nlme_permit_joining_req(struct zzb_node *node, uint8_t duration);
+
+/*
+ * Defined by APS. NLME-JOIN.indication: a device has joined the node as its child. secure tells
+ * whether a rejoin had NWK security.
+ */
+void zzb_nlme_join_ind(struct zzb_node *node, uint16_t short_addr, uint64_t ext_addr,
+		       uint8_t capability, enum zzb_nwk_join_method method, bool secure);
+
+/*
+ * NLME-LEAVE.request for the node itself; a router does not ask its children to leave. Returns
+ * -EBUSY while an NLME procedure runs, -ENOTCONN off a network or, on an end device, without a
+ * parent, or an error of zzb_nwk_send_cmd(), -ENOENT without a network key.
  */
 int zzb_nlme_leave_req(struct zzb_node *node, bool rejoin);
+
+/*
+ * NLME-LEAVE.request for the child ext_addr. zzb_nlme_child_leave_ind() follows when the child has
+ * left, or after 10 s. An unauthenticated child is removed at once without it. Returns -ENOTCONN on
+ * a router that is not started, -ENOENT without such a child, or an error of zzb_nwk_send_cmd().
+ */
+int zzb_nlme_remove_child_req(struct zzb_node *node, uint64_t ext_addr, bool rejoin);
 
 /* Defined by BDB. status is the status of MCPS-DATA.confirm of the leave command. */
 void zzb_nlme_leave_conf(struct zzb_node *node, uint8_t status);
@@ -365,6 +528,13 @@ void zzb_nlme_leave_conf(struct zzb_node *node, uint8_t status);
  * when ext_addr is 0.
  */
 void zzb_nlme_leave_ind(struct zzb_node *node, uint64_t ext_addr, bool rejoin);
+
+/* Defined by APS. Whether the node is a member of group (nwkGroupIDTable). */
+bool zzb_nlme_group_member(struct zzb_node *node, uint16_t group);
+
+/* Defined by APS. NLME-LEAVE.indication for a child, whose entry is removed. */
+void zzb_nlme_child_leave_ind(struct zzb_node *node, uint16_t short_addr, uint64_t ext_addr,
+			      bool rejoin);
 
 /*
  * NLME-RESET.request with WarmStart FALSE: clears the NIB and the tables except the outgoing frame
@@ -392,6 +562,12 @@ struct zzb_nwk_neighbor *zzb_nwk_neighbor_find_ext(struct zzb_node *node, uint64
 struct zzb_nwk_neighbor *zzb_nwk_neighbor_find_short(struct zzb_node *node, uint16_t short_addr);
 struct zzb_nwk_neighbor *zzb_nwk_neighbor_parent(struct zzb_node *node);
 
+static inline bool zzb_nwk_is_child(const struct zzb_nwk_neighbor *nb)
+{
+	return nb->relationship == ZZB_NWK_REL_CHILD ||
+	       nb->relationship == ZZB_NWK_REL_UNAUTH_CHILD;
+}
+
 /* Within NWK */
 
 /* The slot of the valid network key with sequence number seq, or -ENOENT */
@@ -406,9 +582,38 @@ int zzb_nwk_key_slot(const struct zzb_nib *nib, uint8_t seq);
 int zzb_nwk_send(struct zzb_node *node, struct net_buf *buf, struct zzb_nwk_hdr *hdr,
 		 uint16_t mac_dst, bool ack);
 
+/* Sends a frame with the complete header hdr; see zzb_nwk_send() */
+int zzb_nwk_transmit(struct zzb_node *node, struct net_buf *buf, const struct zzb_nwk_hdr *hdr,
+		     uint16_t mac_dst, bool ack);
+
+/* Sets the source, the sequence number and the end device initiator bit of a frame of the node */
+void zzb_nwk_complete_hdr(const struct zzb_node *node, struct zzb_nwk_hdr *hdr);
+
+/* A buffer with cmd and room for the headers of a frame with hdr, or NULL */
+struct net_buf *zzb_nwk_cmd_buf(const struct zzb_nwk_hdr *hdr, const struct zzb_nwk_cmd *cmd);
+
+/* The IEEE address of the node, a neighbor or an entry of nwkAddressMap, or 0 */
+uint64_t zzb_nwk_ext_addr(struct zzb_node *node, uint16_t short_addr);
+
+/* Whether the frame in buf, without security, holds the command id */
+bool zzb_nwk_is_cmd(const struct net_buf *buf, const struct zzb_nwk_hdr *hdr, int hdr_len,
+		    enum zzb_nwk_cmd_id id);
+
+/*
+ * Records a broadcast of src. Returns -EALREADY when it has a record, or -ENOMEM on a router whose
+ * table is full.
+ */
+int zzb_nwk_btt_add(struct zzb_node *node, uint16_t src, uint8_t seq);
+
+/* Deletes the record of a broadcast, so that the node accepts another copy */
+void zzb_nwk_btt_remove(struct zzb_node *node, uint16_t src, uint8_t seq);
+
 /* Sends cmd as a command frame with hdr; see zzb_nwk_send(). Returns -ENOBUFS without a buffer. */
 int zzb_nwk_send_cmd(struct zzb_node *node, struct zzb_nwk_hdr *hdr, const struct zzb_nwk_cmd *cmd,
 		     uint16_t mac_dst, bool ack);
+
+/* R22 3.6.1.4.2: a random address excluding 0x0000 and the broadcast addresses */
+uint16_t zzb_nwk_random_addr(void);
 
 /* Removes the entries without relationship; the beacons of the scan mark the potential parents */
 void zzb_nwk_start_scan(struct zzb_node *node);
@@ -419,7 +624,7 @@ void zzb_nwk_start_join(struct zzb_node *node, uint64_t ext_pan_id, uint8_t capa
 /* The suitable parent with the highest LQI, or NULL */
 struct zzb_nwk_neighbor *zzb_nwk_select_parent(struct zzb_node *node, bool rejoin);
 
-/* Makes parent the only neighbor entry; the NIB takes its network */
+/* The NIB takes the network of parent. Only parent and the children of the node stay neighbors. */
 void zzb_nwk_become_child(struct zzb_node *node, struct zzb_nwk_neighbor *parent);
 
 void zzb_nwk_rejoin_init(struct zzb_node *node);
@@ -476,6 +681,16 @@ void zzb_nwk_parent_tx_status(struct zzb_node *node, enum zzb_mac_status status)
  * destination IEEE address (R22 3.6.1.9.2)
  */
 bool zzb_nwk_addr_conflict(struct zzb_node *node, const struct zzb_nwk_hdr *hdr);
+
+/*
+ * Compares a network address and an IEEE address of Device_annce with the node and its neighbors
+ * (R22 3.6.1.9.2). Resolves a conflict, and otherwise applies a new address of a neighbor.
+ */
+void zzb_nwk_verify_addr(struct zzb_node *node, uint16_t short_addr, uint64_t ext_addr);
+
+/* Answers the unicast command id, which is not known, with a network status (R22 3.6.13) */
+void zzb_nwk_unknown_cmd(struct zzb_node *node, const struct zzb_nwk_hdr *hdr, uint8_t id,
+			 uint16_t mac_src);
 
 /* Handles a received network status command */
 void zzb_nwk_status_rx(struct zzb_node *node, const struct zzb_nwk_hdr *hdr,

@@ -1,12 +1,15 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
 #include <errno.h>
+#include <inttypes.h>
+#include <stdio.h>
 #include <string.h>
 #include <zephyr/net_buf.h>
 
 #include "common/buf.h"
 #include "common/node.h"
 #include "nwk/nwk.h"
+#include "nwk/router/router.h"
 #include "sec/aux_hdr.h"
 #include "sec/ccm.h"
 #include "sec/key_cache.h"
@@ -79,6 +82,19 @@ static struct zzb_nwk_neighbor *rejoin_candidate(struct zzb_node *node, struct n
 	return nb;
 }
 
+/* Whether CONFIG_ZZB_TEST_NEIGHBORS is empty or lists the device */
+static bool is_heard(uint64_t ext_addr)
+{
+	char digits[17];
+
+	if (sizeof(CONFIG_ZZB_TEST_NEIGHBORS) == 1) {
+		return true;
+	}
+
+	snprintf(digits, sizeof(digits), "%016" PRIx64, ext_addr);
+	return strstr(CONFIG_ZZB_TEST_NEIGHBORS, digits) != NULL;
+}
+
 int zzb_nwk_unsecure(struct zzb_node *node, struct net_buf *buf, size_t hdr_len)
 {
 	struct zzb_nib *nib = &node->nwk.nib;
@@ -98,6 +114,10 @@ int zzb_nwk_unsecure(struct zzb_node *node, struct net_buf *buf, size_t hdr_len)
 		return -EINVAL;
 	}
 
+	if (!is_heard(aux.src_addr)) {
+		return -ENOENT;
+	}
+
 	slot = zzb_nwk_key_slot(nib, aux.key_seq);
 	if (slot < 0) {
 		return slot;
@@ -106,6 +126,11 @@ int zzb_nwk_unsecure(struct zzb_node *node, struct net_buf *buf, size_t hdr_len)
 	nb = zzb_nwk_neighbor_find_ext(node, aux.src_addr);
 	if (nb == NULL) {
 		nb = rejoin_candidate(node, buf);
+	}
+
+	if (nb == NULL && node->router) {
+		nb = &node->nwk.stranger;
+		*nb = (struct zzb_nwk_neighbor){.in_use = true, .ext_addr = aux.src_addr};
 	}
 
 	if (nb == NULL) {
@@ -129,6 +154,14 @@ int zzb_nwk_unsecure(struct zzb_node *node, struct net_buf *buf, size_t hdr_len)
 	nb->in_fc[slot] = aux.frame_counter + 1;
 	if (nb->ext_addr == 0) {
 		nb->ext_addr = aux.src_addr;
+	}
+
+	/* R22 4.3.1.2 step 8 */
+	if (nb->relationship == ZZB_NWK_REL_UNAUTH_CHILD) {
+		nb->relationship = ZZB_NWK_REL_CHILD;
+		if (IS_ENABLED(CONFIG_ZZB_ROUTER_CAPABLE)) {
+			zzb_nwk_router_save(node);
+		}
 	}
 
 	if (slot == nib->newest_key && slot != nib->active_key) {

@@ -8,6 +8,7 @@
 #include "aps/aps.h"
 #include "common/node.h"
 #include "nwk/nwk.h"
+#include "nwk/router/router.h"
 #include "storage/settings.h"
 #include "zcl/zcl.h"
 
@@ -32,6 +33,9 @@ static void load_nwk(struct load_ctx *ctx, const char *key, size_t len, settings
 		ctx->err = zzb_nwk_keys_load(ctx->node, len, read_cb, cb_arg);
 	} else if (settings_name_steq(key, "nwk/addr", &index) && index != NULL) {
 		ctx->err = zzb_nwk_addr_map_load(ctx->node, atoi(index), len, read_cb, cb_arg);
+	} else if (IS_ENABLED(CONFIG_ZZB_ROUTER_CAPABLE) &&
+		   settings_name_steq(key, ZZB_NWK_ROUTER_KEY, NULL)) {
+		ctx->err = zzb_nwk_router_load(ctx->node, len, read_cb, cb_arg);
 	}
 }
 

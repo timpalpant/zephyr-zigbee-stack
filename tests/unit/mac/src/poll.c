@@ -100,6 +100,29 @@ ZTEST(zzb_mac_poll, test_wait_ends_without_frame_from_coordinator)
 	zassert_equal(zzb_mcps_data_ind_fake.call_count, 1);
 }
 
+/* The coordinator can broadcast between the data request and the frame that waits */
+ZTEST(zzb_mac_poll, test_broadcast_does_not_end_the_poll)
+{
+	static const uint8_t broadcast[] = {0x41, 0x88, 0x10, 0x62, 0x1a,
+					    0xff, 0xff, 0x00, 0x00, 0x43};
+	static const uint8_t frame[] = {0x61, 0x88, 0x11, 0x62, 0x1a, 0x78, 0x56, 0x00, 0x00, 0x42};
+
+	parent.pending = true;
+
+	zassert_ok(zzb_mlme_poll_req(node, &coord));
+	run_stack();
+	inject(broadcast, sizeof(broadcast));
+	run_stack();
+	zassert_equal(zzb_mlme_poll_conf_fake.call_count, 0);
+	zassert_equal(zzb_mcps_data_ind_fake.call_count, 1);
+
+	inject(frame, sizeof(frame));
+	run_stack();
+	zassert_equal(zzb_mlme_poll_conf_fake.call_count, 1);
+	zassert_equal(zzb_mlme_poll_conf_fake.arg1_val, ZZB_MAC_STATUS_SUCCESS);
+	zassert_equal(zzb_mcps_data_ind_fake.call_count, 2);
+}
+
 /* The receiver of a sleepy node is on from the data request to the end of the poll */
 ZTEST(zzb_mac_poll, test_sleepy_node_receives_during_the_poll)
 {

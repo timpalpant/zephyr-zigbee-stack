@@ -150,7 +150,7 @@ ZTEST(zzb_mac, test_scan_and_association_wait_for_queued_frames)
 	zassert_equal(zzb_mlme_assoc_req(node, 15, &coord, 0x80), -EBUSY);
 
 	run_stack();
-	zassert_equal(zzb_mcps_data_conf_fake.call_count, 1);
+	zassert_equal(mcps_data_conf_fake.call_count, 1);
 	zassert_ok(zzb_mlme_scan_req(node, BIT(15), 0));
 	k_sleep(K_MSEC(40));
 }

@@ -107,6 +107,10 @@ uint8_t zzb_bdb_capability(const struct zzb_node *node)
 		cap |= ZZB_NWK_CAP_RX_ON_IDLE;
 	}
 
+	if (node->router) {
+		cap |= ZZB_NWK_CAP_ROUTER;
+	}
+
 	if (node->device != NULL && (node->device->power_source & ZZB_POWER_MAINS)) {
 		cap |= ZZB_NWK_CAP_MAINS;
 	}

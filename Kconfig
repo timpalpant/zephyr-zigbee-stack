@@ -20,6 +20,7 @@ config ZZB_NODE_COUNT
 
 config ZZB_BUF_COUNT
 	int "Frame buffers shared by all nodes"
+	default 48 if ZZB_ROUTER_CAPABLE
 	default 16
 
 config ZZB_WORKQ_STACK_SIZE
@@ -46,6 +47,34 @@ config ZZB_MAC
 	depends on IEEE802154_RAW_MODE || NET_L2_CUSTOM_IEEE802154
 	help
 	  IEEE 802.15.4 MAC sublayer. Tests that fake the MAC turn it off.
+
+config ZZB_ROUTER_CAPABLE
+	bool "Router"
+	help
+	  The parent side of the stack: beacons, association responses, the
+	  indirect queue, the frame pending table of the radio, address
+	  allocation, the child table, and the reports to the trust center. A
+	  node is a router when the application sets the router member of its
+	  configuration.
+
+config ZZB_CHILD_COUNT
+	int "Children of a router"
+	depends on ZZB_ROUTER_CAPABLE
+	range 1 255
+	default 16
+	help
+	  A child beyond the frame pending table of the radio, 20 entries on
+	  esp32, still gets its frames, but stays awake longer after a poll
+	  without one.
+
+config ZZB_MAC_INDIRECT_COUNT
+	int "Frames that wait for data requests of sleepy children"
+	depends on ZZB_ROUTER_CAPABLE
+	range 1 255
+	default 16
+	help
+	  Limit of the indirect queue of a node. The frames are part of
+	  CONFIG_ZZB_BUF_COUNT, and the rest stays free for reception.
 
 config ZZB_RADIO_TX_BACKOFF
 	bool "Backoffs of CSMA-CA around the driver"
@@ -254,7 +283,16 @@ config ZZB_FRAME_COUNTER_JUMP
 
 config ZZB_NEIGHBOR_COUNT
 	int "Neighbor table entries"
+	default 32 if ZZB_ROUTER_CAPABLE
 	default 16
+
+config ZZB_TEST_NEIGHBORS
+	string "Devices that the node hears, for tests"
+	help
+	  EUI-64s of 16 lower case hexadecimal digits, separated by commas. The
+	  node drops the secured NWK frames of every other neighbor, so routers
+	  that are all in range of each other form the topology of a test. The
+	  node hears every device when the string is empty.
 
 config ZZB_NWK_NETWORK_COUNT
 	int "Networks reported by a network discovery"
@@ -267,6 +305,34 @@ config ZZB_NWK_ADDR_MAP_COUNT
 	help
 	  IEEE and network addresses of devices that are not neighbors, such
 	  as the destinations of bindings that finding & binding creates.
+
+config ZZB_NWK_BTT_COUNT
+	int "Broadcast transaction table entries"
+	range 1 255
+	default 32 if ZZB_ROUTER_CAPABLE
+	default 8
+	help
+	  Records of the broadcasts of the last 9 s, which drop their copies
+	  from other routers. A router drops new broadcasts while its table is
+	  full. An end device replaces its earliest record.
+
+config ZZB_NWK_ROUTE_COUNT
+	int "Route table entries"
+	depends on ZZB_ROUTER_CAPABLE
+	range 1 255
+	default 32
+	help
+	  Routes to destinations that are not neighbors. A new route replaces
+	  the one that has not been used for the longest time.
+
+config ZZB_NWK_DISCOVERY_COUNT
+	int "Route discovery table entries"
+	depends on ZZB_ROUTER_CAPABLE
+	range 1 255
+	default 16
+	help
+	  Route discoveries of the last 10 s that the node has started or
+	  relayed. A new discovery replaces the earliest one.
 
 config ZZB_NWK_ED_TIMEOUT
 	int "Requested Timeout Enumeration of the End Device Timeout Request"

@@ -11,11 +11,8 @@
 
 #define RETRY_DELAY K_SECONDS(1)
 
-/* The device timeout of R22 Table 3.52 in seconds */
-#define TIMEOUT_S (CONFIG_ZZB_NWK_ED_TIMEOUT == 0 ? 10 : 60 * BIT(CONFIG_ZZB_NWK_ED_TIMEOUT))
-
 /* Three keepalives per device timeout (R22 3.6.10.3) */
-#define PERIOD K_MSEC(TIMEOUT_S * 1000 / 3)
+#define PERIOD K_MSEC(ZZB_NWK_ED_TIMEOUT_S(CONFIG_ZZB_NWK_ED_TIMEOUT) * 1000 / 3)
 
 static void arm(struct zzb_node *node, k_timeout_t delay)
 {
@@ -94,6 +91,10 @@ void zzb_nwk_ed_timeout_init(struct zzb_node *node)
 
 void zzb_nwk_ed_timeout_start(struct zzb_node *node)
 {
+	if (node->router) {
+		return;
+	}
+
 	node->nwk.ed_timeout_due = true;
 	arm(node, K_NO_WAIT);
 }

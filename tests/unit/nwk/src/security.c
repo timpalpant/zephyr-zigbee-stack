@@ -113,6 +113,31 @@ ZTEST(zzb_nwk_security, test_unsecure_the_captured_frame)
 	zassert_equal(unsecure_modified(0, frame[0]), -EALREADY);
 }
 
+/* CONFIG_ZZB_TEST_NEIGHBORS lists the nodes of the test and not this neighbor */
+ZTEST(zzb_nwk_security, test_unlisted_neighbor)
+{
+	struct net_buf *buf = frame_buf(frame, HDR_LEN);
+	int err;
+
+	if (sizeof(CONFIG_ZZB_TEST_NEIGHBORS) == 1) {
+		net_buf_unref(buf);
+		ztest_test_skip();
+	}
+
+	zzb_nlme_set_nwk_key(node, nwk_key, 0);
+	zzb_nlme_set_nwk_key(sender, nwk_key, 0);
+	sender->nwk.fc.value = FRAME_COUNTER;
+	sender->nwk.fc.watermark = FRAME_COUNTER + CONFIG_ZZB_FRAME_COUNTER_JUMP;
+	sender->eui64 = SENDER_EUI64 + 1;
+	zassert_not_null(zzb_nwk_neighbor_add(node, sender->eui64, 0x0000, ZZB_NWK_REL_PARENT));
+	zassert_ok(zzb_nwk_secure(sender, buf, HDR_LEN));
+	sender->eui64 = SENDER_EUI64;
+
+	err = zzb_nwk_unsecure(node, buf, HDR_LEN);
+	net_buf_unref(buf);
+	zassert_equal(err, -ENOENT);
+}
+
 ZTEST(zzb_nwk_security, test_unsecure_rejected)
 {
 	struct zzb_nwk_neighbor *nb;

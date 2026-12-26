@@ -18,8 +18,18 @@ zephyr_library_sources(
 )
 zephyr_library_sources_ifdef(CONFIG_DT_HAS_ESPRESSIF_ESP32_IEEE802154_ENABLED common/eui64_esp32.c)
 zephyr_library_sources_ifdef(CONFIG_ZZB_MAC mac/assoc.c mac/mac.c mac/poll.c mac/scan.c mac/tx.c)
+if(CONFIG_ZZB_ROUTER_CAPABLE AND CONFIG_ZZB_MAC)
+  zephyr_library_sources(
+    mac/coord/assoc_resp.c
+    mac/coord/beacon.c
+    mac/coord/coord.c
+    mac/coord/fpb.c
+    mac/coord/indirect.c
+  )
+endif()
 zephyr_library_sources_ifdef(CONFIG_ZZB_NWK
   nwk/addr_map.c
+  nwk/btt.c
   nwk/ed_timeout.c
   nwk/frame.c
   nwk/join.c
@@ -32,6 +42,23 @@ zephyr_library_sources_ifdef(CONFIG_ZZB_NWK
   nwk/security.c
   nwk/status.c
 )
+if(CONFIG_ZZB_ROUTER_CAPABLE AND CONFIG_ZZB_NWK)
+  zephyr_library_sources(
+    nwk/router/addr_alloc.c
+    nwk/router/addr_conflict.c
+    nwk/router/aging.c
+    nwk/router/bcast.c
+    nwk/router/child.c
+    nwk/router/child_rejoin.c
+    nwk/router/link_status.c
+    nwk/router/route.c
+    nwk/router/rreq.c
+    nwk/router/rx.c
+    nwk/router/src_route.c
+    nwk/router/start.c
+    nwk/router/store.c
+  )
+endif()
 if(CONFIG_ZZB_NWK OR CONFIG_ZZB_APS)
   zephyr_library_sources(common/fc.c)
 endif()
@@ -49,6 +76,9 @@ zephyr_library_sources_ifdef(CONFIG_ZZB_APS
   aps/keys.c
   aps/security.c
 )
+if(CONFIG_ZZB_ROUTER_CAPABLE AND CONFIG_ZZB_APS)
+  zephyr_library_sources(aps/parent.c)
+endif()
 zephyr_library_sources_ifdef(CONFIG_ZZB_ZDO
   zdo/client.c
   zdo/desc.c
@@ -56,6 +86,9 @@ zephyr_library_sources_ifdef(CONFIG_ZZB_ZDO
   zdo/server.c
   zdo/zdo.c
 )
+if(CONFIG_ZZB_ROUTER_CAPABLE AND CONFIG_ZZB_ZDO)
+  zephyr_library_sources(zdo/parent.c)
+endif()
 zephyr_library_sources_ifdef(CONFIG_ZZB_BDB
   bdb/bdb.c
   bdb/fb.c

@@ -11,6 +11,9 @@
 /* nwkcProtocolVersion */
 #define ZZB_NWK_PROTOCOL_VERSION 2
 
+/* Stack Profile of Zigbee PRO */
+#define ZZB_NWK_STACK_PROFILE_PRO 2
+
 /* nwkMaxSourceRoute */
 #define ZZB_NWK_MAX_RELAYS 12
 
@@ -27,6 +30,18 @@ enum zzb_nwk_frame_type {
 #define ZZB_NWK_DST_IEEE       BIT(11)
 #define ZZB_NWK_SRC_IEEE       BIT(12)
 #define ZZB_NWK_ED_INITIATOR   BIT(13)
+
+/* Multicast control field (R22 3.3.1.8): mode, NonmemberRadius and MaxNonmemberRadius */
+#define ZZB_NWK_MCAST_MODE       GENMASK(1, 0)
+#define ZZB_NWK_MCAST_RADIUS     GENMASK(4, 2)
+#define ZZB_NWK_MCAST_MAX_RADIUS GENMASK(7, 5)
+
+/* Values of ZZB_NWK_MCAST_MODE */
+#define ZZB_NWK_MCAST_NON_MEMBER 0
+#define ZZB_NWK_MCAST_MEMBER     1
+
+/* NonmemberRadius without a limit */
+#define ZZB_NWK_MCAST_UNLIMITED 7
 
 struct zzb_nwk_hdr {
 	enum zzb_nwk_frame_type type;
@@ -125,6 +140,8 @@ struct zzb_nwk_cmd {
 			/* Present after a routing failure or an address conflict (R22 3.4.3.3.2) */
 			bool has_addr;
 			uint16_t addr;
+			/* The unknown command of ZZB_NWK_CODE_UNKNOWN_CMD (R22 Table 3-72) */
+			uint8_t cmd_id;
 		} nwk_status;
 		/* ZZB_NWK_CMD_LEAVE */
 		uint8_t leave_options;

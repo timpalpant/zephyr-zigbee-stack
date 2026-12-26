@@ -33,7 +33,7 @@ struct zzb_mac_addr zzb_mac_src_addr(const struct zzb_node *node)
 	};
 }
 
-static void enqueue(struct zzb_node *node, struct net_buf *buf)
+void zzb_mac_enqueue(struct zzb_node *node, struct net_buf *buf)
 {
 	bool idle = k_fifo_is_empty(&node->mac.tx_fifo);
 
@@ -58,9 +58,19 @@ int zzb_mcps_data_req(struct zzb_node *node, struct net_buf *buf)
 		return -EMSGSIZE;
 	}
 
+	if (IS_ENABLED(CONFIG_ZZB_ROUTER_CAPABLE) && (meta->flags & ZZB_FRAME_INDIRECT) &&
+	    zzb_mac_indirect_full(node)) {
+		return -ENOBUFS;
+	}
+
 	hdr.seq = node->mac.dsn++;
 	zzb_mac_hdr_write(&hdr, net_buf_push(buf, hdr_len));
-	enqueue(node, buf);
+	if (IS_ENABLED(CONFIG_ZZB_ROUTER_CAPABLE) && (meta->flags & ZZB_FRAME_INDIRECT)) {
+		zzb_mac_indirect_put(node, buf);
+		return 0;
+	}
+
+	zzb_mac_enqueue(node, buf);
 	return 0;
 }
 
@@ -75,7 +85,7 @@ void zzb_mac_send_cmd(struct zzb_node *node, struct zzb_mac_hdr *hdr, const stru
 	len = zzb_mac_hdr_write(hdr, buf->data);
 	len += zzb_mac_cmd_write(cmd, buf->data + len);
 	net_buf_add(buf, len);
-	enqueue(node, buf);
+	zzb_mac_enqueue(node, buf);
 }
 
 void zzb_radio_tx_done(struct zzb_radio_port *port, struct net_buf *buf, enum zzb_mac_status status,
@@ -83,11 +93,12 @@ void zzb_radio_tx_done(struct zzb_radio_port *port, struct net_buf *buf, enum zz
 {
 	struct zzb_node *node = CONTAINER_OF(port, struct zzb_node, port);
 	struct zzb_mac *mac = &node->mac;
-	uint8_t handle = zzb_frame_meta(buf)->handle;
+	const struct zzb_frame_meta meta = *zzb_frame_meta(buf);
 	struct net_buf *next;
 
-	/* Same frame, same sequence number (802.15.4 5.1.6.4.3) */
-	if (status == ZZB_MAC_STATUS_NO_ACK && mac->tx_retries < MAX_FRAME_RETRIES) {
+	/* Same frame, same sequence number; an indirect frame is not retried (802.15.4 5.1.6.4.3) */
+	if (status == ZZB_MAC_STATUS_NO_ACK && mac->tx_retries < MAX_FRAME_RETRIES &&
+	    !(meta.flags & ZZB_FRAME_INDIRECT)) {
 		mac->tx_retries++;
 		zzb_radio_tx(port, buf);
 		return;
@@ -105,6 +116,12 @@ void zzb_radio_tx_done(struct zzb_radio_port *port, struct net_buf *buf, enum zz
 		return;
 	}
 
+	if (IS_ENABLED(CONFIG_ZZB_ROUTER_CAPABLE) &&
+	    (meta.flags & (ZZB_FRAME_INDIRECT | ZZB_FRAME_NO_CONF))) {
+		zzb_mac_coord_tx_done(node, buf, status);
+		return;
+	}
+
 	net_buf_unref(buf);
-	zzb_mcps_data_conf(node, handle, status);
+	zzb_mcps_data_conf(node, &meta, status);
 }

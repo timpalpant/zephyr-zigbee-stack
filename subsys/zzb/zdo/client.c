@@ -241,6 +241,11 @@ void zzb_zdo_client(struct zzb_node *node, const struct zzb_zdo_req *rsp)
 {
 	struct zzb_zdo_transaction *t = find(node, rsp);
 
+	if (zzb_node_is_router(node) && rsp->cluster == (ZZB_ZDP_PARENT_ANNCE | ZZB_ZDP_RSP)) {
+		zzb_zdo_parent_annce_rsp(node, rsp);
+		return;
+	}
+
 	if (t == NULL || rsp->len < 1) {
 		return;
 	}

@@ -15,4 +15,5 @@ target_sources(app PRIVATE
   src/scan.c
   src/tx.c
 )
+target_sources_ifdef(CONFIG_ZZB_ROUTER_CAPABLE app PRIVATE src/coord.c)
 target_sources_ifdef(CONFIG_PM app PRIVATE src/pm.c)

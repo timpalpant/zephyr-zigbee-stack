@@ -28,6 +28,7 @@ struct zzb_node {
 	zzb_zcl_cmd_cb_t zcl_cmd_cb;
 	zzb_zcl_ota_cb_t ota_cb;
 	bool sleepy;
+	bool router;
 	struct zzb_radio_port port;
 	struct zzb_mac mac;
 	struct zzb_nwk nwk;
@@ -39,6 +40,12 @@ struct zzb_node {
 
 /* Index of the node in the pool */
 int zzb_node_index(const struct zzb_node *node);
+
+/* Whether the node is a router; the code of the parent side is not built without the option */
+static inline bool zzb_node_is_router(const struct zzb_node *node)
+{
+	return IS_ENABLED(CONFIG_ZZB_ROUTER_CAPABLE) && node->router;
+}
 
 /* The endpoint id of the device definition, or NULL */
 const struct zzb_endpoint *zzb_node_endpoint(const struct zzb_node *node, uint8_t id);

@@ -939,6 +939,7 @@ int main(void)
 		.zcl_effect_cb = zcl_effect,
 		.zcl_cmd_cb = zcl_cmd,
 		.ota_cb = IS_ENABLED(CONFIG_ZZB_ZCL_OTA) ? ota_upgrade : NULL,
+		.router = IS_ENABLED(CONFIG_ZZB_ROUTER_CAPABLE),
 	};
 	struct zzb_node *node;
 	/* Keeps the EUI-64 sources in the image, so their linking is checked */

@@ -97,13 +97,14 @@ static void join_next(struct zzb_node *node)
 	next_channels(node);
 }
 
-/*
- * BDB 8.1 steps 3 and 5, 8.2 steps 14 and 16. Step 4 and 8.2 step 15 do not apply to an end
- * device, which has no permit joining of its own.
- */
+/* BDB 8.1 steps 3 to 5, 8.2 steps 14 to 16 */
 void zzb_bdb_steering_done(struct zzb_node *node)
 {
 	zzb_zdo_mgmt_permit_joining_req(node, ZZB_BDB_MIN_COMMISSIONING_S, true);
+	if (zzb_node_is_router(node)) {
+		zzb_nlme_permit_joining_req(node, ZZB_BDB_MIN_COMMISSIONING_S);
+	}
+
 	zzb_bdb_report(node, ZZB_BDB_EVENT_STEERING, ZZB_BDB_SUCCESS);
 }
 
@@ -194,6 +195,6 @@ void zzb_bdb_steering_join_conf(struct zzb_node *node, uint8_t status)
 void zzb_bdb_steering_key_ind(struct zzb_node *node)
 {
 	node->bdb.on_network = true;
-	zzb_zdo_device_annce_req(node);
+	zzb_bdb_joined(node);
 	zzb_bdb_tclk_start(node);
 }

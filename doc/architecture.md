@@ -586,7 +586,7 @@ Management (R22 2.4.3.3, 2.4.4.4):
 
 ## 13. BDB
 
-`CONFIG_ZZB_BDB` builds `bdb/`. Milestone 11 implements BDB 3.0.1 for an end device: initialization (BDB 7.1), network steering (BDB 8.1, 8.2), the trust center link key exchange (BDB 10.2.5), the resets of BDB chapter 9 and the rejoin after the loss of the parent. Milestone 13 adds finding & binding (BDB 8.4, 8.5). BDB defines the NLME callbacks, `zzb_apsme_confirm_key_ind()` and the confirms of the ZDO client.
+`CONFIG_ZZB_BDB` builds `bdb/`. Milestone 11 implements BDB 3.0.1: initialization (BDB 7.1), network steering (BDB 8.1, 8.2), the trust center link key exchange (BDB 10.2.5), the resets of BDB chapter 9 and the rejoin after the loss of the parent. Milestone 13 adds finding & binding (BDB 8.4, 8.5). BDB defines the NLME callbacks, `zzb_apsme_confirm_key_ind()` and the confirms of the ZDO client.
 
 | File | Contents |
 |---|---|
@@ -658,7 +658,7 @@ int zzb_bdb_finding_binding_initiator(struct zzb_node *node, uint8_t ep, uint16_
 - On the CC2531 the network key arrived 130 ms after the association and 616 ms after a trust center rejoin.
 - bdbNodeJoinLinkKeyType is not kept. The type of the trust center entry shows it until the key exchange, which makes every entry unique (BDB 10.2.5 step 9).
 - bdbNodeIsOnANetwork has no record. `zzb_bdb_init()`, called by `zzb_node_init()` after the settings are loaded, sets it when nwkExtendedPANID is not 0. Step 11 of BDB 8.2 sets it, and the reset clears it. NWK writes `nwk/net` when the network key arrives and deletes it at a leave and at NLME-RESET (section 10), so the record and the attribute change together. A node that loses power during the trust center link key exchange is on the network with key A after the reboot.
-- The capability of an association has allocate address, receiver on when idle on a node that is not sleepy (section 3), and mains power (bit 2) when the power source of the device definition includes `ZZB_POWER_MAINS`. ZHA reads these bits from Device_annce and the node descriptor. A rejoin uses the same capability, so a changed sleepy flag applies at the next rejoin.
+- The capability of an association has allocate address, device type on a router, receiver on when idle on a node that is not sleepy (section 3), and mains power (bit 2) when the power source of the device definition includes `ZZB_POWER_MAINS`. ZHA reads these bits from Device_annce and the node descriptor. A rejoin uses the same capability, so a changed sleepy flag applies at the next rejoin.
 
 ### Common rules
 
@@ -670,7 +670,9 @@ int zzb_bdb_finding_binding_initiator(struct zzb_node *node, uint8_t ep, uint16_
 
 ### Initialization and rejoin
 
-- `zzb_bdb_start()` reports INIT with NOT_ON_A_NETWORK on a node off a network. On a network it runs the rejoin series with event INIT (BDB 7.1).
+- `zzb_bdb_start()` reports INIT with NOT_ON_A_NETWORK on a node off a network. An end device on a network runs the rejoin series with event INIT (BDB 7.1).
+- A router on a network does not rejoin (BDB 7.1 step 3). It starts with the NWK state of the settings through `zzb_nlme_start_router_req()`, starts Parent_annce with `zzb_zdo_parent_annce_start()` (section 12) and reports INIT with SUCCESS. When NWK refuses the start, the rejoin series follows.
+- After every join and rejoin with the network key a router calls `zzb_nlme_start_router_req()` before Device_annce.
 - The rejoin series uses the extended PAN ID of the network:
   1. secure rejoin with channels 0 and duration 0 (BDB 7.1 step 4);
   2. secure rejoin on channels 0x07fff800 with bdbScanDuration;
@@ -686,7 +688,7 @@ int zzb_bdb_finding_binding_initiator(struct zzb_node *node, uint8_t ep, uint16_
 
 ### Network steering
 
-- On a network (BDB 8.1): Mgmt_Permit_Joining_req with bdbcMinCommissioningTime and TC significance 1, then STEERING with SUCCESS. NLME-PERMIT-JOINING (step 4) does not apply to an end device.
+- On a network (BDB 8.1): Mgmt_Permit_Joining_req with bdbcMinCommissioningTime and TC significance 1, on a router NLME-PERMIT-JOINING with the same time (step 4), then STEERING with SUCCESS.
 - Off a network (BDB 8.2):
   - Steps 2 to 4: NLME-NETWORK-DISCOVERY on vScanChannels with bdbScanDuration. An error or a status other than SUCCESS continues at step 13.
   - Steps 5 to 8: the networks with permit joining, in the order of the descriptors, except the networks in the list of failed networks. NLME-JOIN uses association, channels 0, duration 0 and no security. A synchronous error or a failed confirm passes to the next network. Each network is tried once, since NWK tries every parent of the network.
@@ -695,7 +697,7 @@ int zzb_bdb_finding_binding_initiator(struct zzb_node *node, uint8_t ep, uint16_
   - Step 11: bdbNodeIsOnANetwork, Device_annce, then the key exchange. The check of apsTrustCenterAddress against 0xffffffffffffffff is left out: APS drops a network key with that source, ZDO sets the trust center address before the key, and distributed security is excluded (section 1).
   - Step 12: a failed key exchange leaves without rejoin, resets the node and reports STEERING with TCLK_EX_FAILURE.
   - Step 13: the secondary set, when it is not 0 and has not been scanned.
-  - Steps 14 to 16: Mgmt_Permit_Joining_req as in BDB 8.1, then STEERING with SUCCESS. Step 15 does not apply to an end device.
+  - Steps 14 to 16: Mgmt_Permit_Joining_req and on a router NLME-PERMIT-JOINING as in BDB 8.1, then STEERING with SUCCESS.
   - Step 17: STEERING with NO_NETWORK.
 
 ### Trust center link key exchange

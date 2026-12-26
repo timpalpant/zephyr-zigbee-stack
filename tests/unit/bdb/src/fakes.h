@@ -37,6 +37,9 @@ DECLARE_FAKE_VALUE_FUNC(int, zzb_apsme_bind_req, struct zzb_node *, const struct
 DECLARE_FAKE_VALUE_FUNC(int, zzb_zdo_device_annce_req, struct zzb_node *);
 DECLARE_FAKE_VALUE_FUNC(int, zzb_zdo_node_desc_req, struct zzb_node *, uint16_t);
 DECLARE_FAKE_VALUE_FUNC(int, zzb_zdo_mgmt_permit_joining_req, struct zzb_node *, uint8_t, bool);
+DECLARE_FAKE_VALUE_FUNC(int, zzb_nlme_start_router_req, struct zzb_node *);
+DECLARE_FAKE_VALUE_FUNC(int, zzb_nlme_permit_joining_req, struct zzb_node *, uint8_t);
+DECLARE_FAKE_VOID_FUNC(zzb_zdo_parent_annce_start, struct zzb_node *);
 
 #define EXT_PAN_ID 0x00124b0000001a62ULL
 #define NODE_ADDR  0x5678

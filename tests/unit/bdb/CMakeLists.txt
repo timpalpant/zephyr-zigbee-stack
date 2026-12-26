@@ -14,3 +14,4 @@ target_sources(app PRIVATE
   src/steering.c
   src/tclk.c
 )
+target_sources_ifdef(CONFIG_ZZB_ROUTER_CAPABLE app PRIVATE src/router.c)

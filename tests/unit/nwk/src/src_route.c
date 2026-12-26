@@ -195,6 +195,26 @@ ZTEST(zzb_nwk_src_route, test_record_ends_with_a_source_route)
 	zassert_equal(zzb_mcps_data_req_fake.call_count, 2, "no cache");
 }
 
+/* The record stays required until the concentrator uses it, and with each change of the route */
+ZTEST(zzb_nwk_src_route, test_record_is_required)
+{
+	set_up_route(ROUTER_A_EUI64, ROUTER_A, 1, ROUTE_CACHE);
+	set_up_route(ROUTER_A_EUI64, ROUTER_A, 2, ROUTE_CACHE);
+	send_data(CONC);
+	zassert_equal(zzb_mcps_data_req_fake.call_count, 2, "the same path again");
+
+	zzb_nwk_src_route_seen(router, CONC);
+	set_up_route(ROUTER_A_EUI64, ROUTER_A, 3, NO_ROUTE_CACHE);
+	send_data(CONC);
+	zassert_equal(zzb_mcps_data_req_fake.call_count, 2, "a concentrator without cache");
+
+	set_up_route(ROUTER_A_EUI64, ROUTER_A, 4, ROUTE_CACHE);
+	zzb_nwk_src_route_seen(router, CONC);
+	zzb_nwk_route_set(router, CONC, ROUTER_B);
+	send_data(CONC);
+	zassert_equal(zzb_mcps_data_req_fake.call_count, 2, "another next hop");
+}
+
 /* R22 3.4.5: the record of an end device child starts with its parent */
 ZTEST(zzb_nwk_src_route, test_record_of_a_child)
 {
@@ -213,6 +233,19 @@ ZTEST(zzb_nwk_src_route, test_record_of_a_child)
 	check_record(0, ROUTER_A, child, 1, CHILD_SHORT);
 	check_data(1, ROUTER_A, child, CONC, &relayed);
 
+	/* No record for a command */
+	play_neighbor(sender, CHILD_EUI64, child);
+	receive_cmd(router, sender,
+		    &(struct zzb_nwk_hdr){.type = ZZB_NWK_FRAME_CMD,
+					  .flags = ZZB_NWK_SECURITY | ZZB_NWK_SRC_IEEE,
+					  .dst = CONC,
+					  .src = child,
+					  .src_ext = CHILD_EUI64,
+					  .radius = 10},
+		    &(struct zzb_nwk_cmd){.id = ZZB_NWK_CMD_NWK_STATUS});
+	zassert_equal(zzb_mcps_data_req_fake.call_count, 3);
+	reset_fakes();
+
 	/* No record for the frames of other routers */
 	receive_data(ROUTER_B_EUI64, ROUTER_B,
 		     &(struct zzb_nwk_hdr){.type = ZZB_NWK_FRAME_DATA,
@@ -220,8 +253,8 @@ ZTEST(zzb_nwk_src_route, test_record_of_a_child)
 					   .dst = CONC,
 					   .src = OTHER,
 					   .radius = 10});
-	zassert_equal(zzb_mcps_data_req_fake.call_count, 3);
-	check_data(2, ROUTER_A, OTHER, CONC, &relayed);
+	zassert_equal(zzb_mcps_data_req_fake.call_count, 1);
+	check_data(0, ROUTER_A, OTHER, CONC, &relayed);
 }
 
 ZTEST(zzb_nwk_src_route, test_record_is_relayed)
@@ -354,6 +387,11 @@ ZTEST(zzb_nwk_src_route, test_many_to_one_failure_is_relayed)
 	zassert_equal(zzb_mcps_data_req_fake.call_count, 1);
 	zassert_equal(sent[0].meta.dst.short_addr, ROUTER_A);
 	zassert_equal(check_status(0, CONC).nwk_status.addr, OTHER);
+
+	/* Not back to its sender */
+	zzb_nwk_neighbor_remove(zzb_nwk_neighbor_find_short(router, ROUTER_A));
+	receive_cmd(router, sender, &hdr, &cmd);
+	zassert_equal(zzb_mcps_data_req_fake.call_count, 1);
 }
 
 static void *setup(void)

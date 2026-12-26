@@ -254,6 +254,29 @@ ZTEST(zzb_nwk_bcast, test_moved_child)
 	zassert_equal(zzb_nlde_data_ind_fake.call_count, 2);
 }
 
+/* A router child has several neighbors that relay its frames */
+ZTEST(zzb_nwk_bcast, test_relayed_broadcast_of_a_router_child)
+{
+	uint16_t child = add_child(router, SLEEPY_EUI64,
+				   ZZB_NWK_CAP_ROUTER | ZZB_NWK_CAP_RX_ON_IDLE)->short_addr;
+	struct zzb_nwk_hdr hdr = broadcast(RX_ON_IDLE, 7);
+
+	hdr.src = child;
+	receive_from(ROUTER_A_EUI64, ROUTER_A, &hdr);
+	zassert_not_null(zzb_nwk_neighbor_find_short(router, child));
+}
+
+ZTEST(zzb_nwk_bcast, test_multicast_is_not_relayed)
+{
+	struct zzb_nwk_hdr hdr = broadcast(0x0002, 7);
+
+	hdr.flags |= ZZB_NWK_MULTICAST;
+	receive_from(ROUTER_A_EUI64, ROUTER_A, &hdr);
+	zassert_equal(zzb_nlde_data_ind_fake.call_count, 1);
+	k_msleep(JITTER_MS);
+	zassert_equal(zzb_mcps_data_req_fake.call_count, 0);
+}
+
 ZTEST(zzb_nwk_bcast, test_other_broadcast_addresses)
 {
 	struct zzb_nwk_hdr hdr = broadcast(0xfffc, 8);

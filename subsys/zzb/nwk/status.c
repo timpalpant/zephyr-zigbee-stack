@@ -112,7 +112,7 @@ void zzb_nwk_verify_addr(struct zzb_node *node, uint16_t short_addr, uint64_t ex
 		return;
 	}
 
-	if (nb != NULL && nb->relationship != ZZB_NWK_REL_NONE && nb->short_addr != short_addr) {
+	if (nb != NULL && nb->short_addr != short_addr) {
 		update_neighbor(node, nb, short_addr);
 	}
 }

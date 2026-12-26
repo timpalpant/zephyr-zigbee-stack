@@ -161,6 +161,17 @@ ZTEST(zzb_nwk_status, test_address_of_another_device)
 	zassert_equal(zzb_mcps_data_req_fake.call_count, 1);
 }
 
+ZTEST(zzb_nwk_status, test_parent_with_a_new_address)
+{
+	uint8_t rec[ZZB_BUF_SIZE];
+
+	zzb_nwk_verify_addr(child, 0x4321, parent->eui64);
+	zassert_equal(zzb_nwk_neighbor_parent(child)->short_addr, 0x4321);
+	zassert_true(load_record("nwk/net", rec, sizeof(rec)) > 0);
+	zassert_equal(sys_get_le16(rec + NET_PARENT_SHORT), 0x4321);
+	zassert_equal(zzb_nlme_nwk_status_ind_fake.call_count, 0);
+}
+
 /* R22 3.6.13 */
 ZTEST(zzb_nwk_status, test_unknown_command)
 {

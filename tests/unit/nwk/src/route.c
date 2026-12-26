@@ -391,6 +391,103 @@ ZTEST(zzb_nwk_route, test_direct_destinations)
 	zassert_equal(check_cmd(2, ZZB_NWK_CMD_ROUTE_REQ, 0xffff, &hdr).route_req.dst, ROUTER_B);
 }
 
+/* The Tunnel command brings the network key to a child before it is authenticated */
+ZTEST(zzb_nwk_route, test_unauthenticated_router_child)
+{
+	uint16_t child = zzb_nwk_child_add(router, CHILD_EUI64, 0,
+					   ZZB_NWK_CAP_ROUTER | ZZB_NWK_CAP_RX_ON_IDLE)->short_addr;
+
+	send_data(child);
+	zassert_equal(zzb_mcps_data_req_fake.call_count, 1);
+	zassert_equal(sent[0].meta.dst.short_addr, child);
+}
+
+ZTEST(zzb_nwk_route, test_route_over_an_old_link)
+{
+	discover(ROUTER_A_EUI64, ROUTER_A);
+	reset_fakes();
+	zzb_nwk_neighbor_find_short(router, ROUTER_A)->link_expires = 0;
+	send_data(FAR);
+	run_stack();
+	check_cmd(0, ZZB_NWK_CMD_ROUTE_REQ, 0xffff, &(struct zzb_nwk_hdr){0});
+}
+
+/* The child does not ask for a route discovery */
+ZTEST(zzb_nwk_route, test_child_without_discover_route)
+{
+	uint16_t child = add_child(router, CHILD_EUI64, ZZB_NWK_CAP_RX_ON_IDLE)->short_addr;
+	struct zzb_nwk_hdr hdr;
+
+	receive_data_from(CHILD_EUI64, child, child, FAR, 0);
+	check_cmd(0, ZZB_NWK_CMD_NWK_STATUS, child, &hdr);
+}
+
+/* R22 3.6.13. A command that is new to the node can be known to its destination. */
+ZTEST(zzb_nwk_route, test_unknown_command)
+{
+	static const uint8_t unknown[] = {0x42, 0x01};
+	struct zzb_nwk_hdr hdr = {
+		.type = ZZB_NWK_FRAME_CMD,
+		.flags = ZZB_NWK_SECURITY,
+		.dst = CHILD_SHORT,
+		.src = FAR,
+		.radius = 10,
+	};
+	uint8_t data[ZZB_BUF_SIZE];
+	struct zzb_nwk_cmd cmd;
+
+	play_neighbor(sender, ROUTER_A_EUI64, ROUTER_A);
+	receive_frame(router, sender, &hdr, unknown, sizeof(unknown));
+	zassert_equal(zzb_mcps_data_req_fake.call_count, 1);
+	cmd = check_cmd(0, ZZB_NWK_CMD_NWK_STATUS, ROUTER_A, &hdr);
+	zassert_equal(hdr.dst, FAR);
+	zassert_equal(cmd.nwk_status.code, ZZB_NWK_CODE_UNKNOWN_CMD);
+	zassert_equal(cmd.nwk_status.cmd_id, 0x42);
+
+	hdr = (struct zzb_nwk_hdr){
+		.type = ZZB_NWK_FRAME_CMD,
+		.flags = ZZB_NWK_SECURITY,
+		.dst = ROUTER_B,
+		.src = FAR,
+		.radius = 10,
+	};
+	receive_frame(router, sender, &hdr, unknown, sizeof(unknown));
+	zassert_equal(zzb_mcps_data_req_fake.call_count, 2);
+	zassert_equal(parse_sent_data(1, sender, &hdr, data), sizeof(unknown));
+	zassert_mem_equal(data, unknown, sizeof(unknown));
+	zassert_equal(sent[1].meta.dst.short_addr, ROUTER_B);
+}
+
+/* Requests at the end of their radius, or whose options do not fit the destination */
+ZTEST(zzb_nwk_route, test_rreq_is_dropped)
+{
+	struct zzb_nwk_hdr hdr = {
+		.type = ZZB_NWK_FRAME_CMD,
+		.flags = ZZB_NWK_SECURITY | ZZB_NWK_SRC_IEEE,
+		.dst = ALL_ROUTERS,
+		.src = FAR,
+		.src_ext = FAR_EUI64,
+		.radius = 1,
+	};
+	struct zzb_nwk_cmd cmd = {
+		.id = ZZB_NWK_CMD_ROUTE_REQ,
+		.route_req = {.id = 1, .dst = OTHER, .path_cost = 1},
+	};
+
+	receive_cmd_from(ROUTER_A_EUI64, ROUTER_A, &hdr, &cmd);
+	hdr.radius = 10;
+	cmd.route_req.id = 2;
+	cmd.route_req.dst = ALL_ROUTERS;
+	receive_cmd_from(ROUTER_A_EUI64, ROUTER_A, &hdr, &cmd);
+	cmd.route_req.id = 3;
+	cmd.route_req.dst = CHILD_SHORT;
+	cmd.route_req.options = FIELD_PREP(ZZB_NWK_ROUTE_REQ_MANY_TO_ONE, 1);
+	receive_cmd_from(ROUTER_A_EUI64, ROUTER_A, &hdr, &cmd);
+	k_msleep(RREQ_JITTER_MS);
+	zassert_equal(zzb_mcps_data_req_fake.call_count, 0);
+	zassert_is_null(zzb_nwk_route_find(router, FAR));
+}
+
 ZTEST(zzb_nwk_route, test_radius_ends)
 {
 	struct zzb_nwk_hdr hdr = {

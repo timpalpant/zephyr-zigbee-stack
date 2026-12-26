@@ -14,3 +14,4 @@ target_sources(app PRIVATE
   src/server.c
   src/zdo.c
 )
+target_sources_ifdef(CONFIG_ZZB_ROUTER_CAPABLE app PRIVATE src/parent.c)

@@ -332,6 +332,12 @@ void zzb_apsme_transport_key_ind(struct zzb_node *node, uint64_t src_addr,
 void zzb_apsme_switch_key_ind(struct zzb_node *node, uint64_t src_addr, uint8_t seq);
 
 /*
+ * Defined by ZDO. APSME-REMOVE-DEVICE.indication from the trust center: ext_addr is a child to
+ * remove from the network, or the node itself.
+ */
+void zzb_apsme_remove_device_ind(struct zzb_node *node, uint64_t ext_addr);
+
+/*
  * Defined by BDB. APSME-CONFIRM-KEY.indication from the trust center src_addr. With SUCCESS and the
  * trust center link key type, the key is verified.
  */
@@ -373,6 +379,16 @@ bool zzb_aps_cmd_accept(struct zzb_node *node, const struct zzb_aps_rx *rx,
 /* Processes an accepted command */
 void zzb_aps_cmd_process(struct zzb_node *node, const struct zzb_aps_rx *rx,
 			 const struct zzb_aps_cmd *cmd);
+
+/*
+ * Sends cmd to the trust center at 0x0000 (R22 4.6.2.2), with APS security under pair as data key
+ * unless pair is NULL, and without ACK request (R22 4.4.10)
+ */
+int zzb_aps_send_to_tc(struct zzb_node *node, const struct zzb_aps_cmd *cmd,
+		       const struct zzb_aps_key_pair *pair);
+
+/* Sends the frame of a received Tunnel to the child it is for */
+void zzb_aps_tunnel_rx(struct zzb_node *node, const struct zzb_aps_cmd *cmd);
 
 /*
  * Builds the ACK of a received frame with header hdr (R22 2.2.5.2.3). It has APS security when the

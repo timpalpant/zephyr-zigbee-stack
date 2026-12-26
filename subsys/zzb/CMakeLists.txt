@@ -68,6 +68,9 @@ zephyr_library_sources_ifdef(CONFIG_ZZB_APS
   aps/keys.c
   aps/security.c
 )
+if(CONFIG_ZZB_ROUTER_CAPABLE AND CONFIG_ZZB_APS)
+  zephyr_library_sources(aps/parent.c)
+endif()
 zephyr_library_sources_ifdef(CONFIG_ZZB_ZDO
   zdo/client.c
   zdo/desc.c
@@ -75,6 +78,9 @@ zephyr_library_sources_ifdef(CONFIG_ZZB_ZDO
   zdo/server.c
   zdo/zdo.c
 )
+if(CONFIG_ZZB_ROUTER_CAPABLE AND CONFIG_ZZB_ZDO)
+  zephyr_library_sources(zdo/parent.c)
+endif()
 zephyr_library_sources_ifdef(CONFIG_ZZB_BDB
   bdb/bdb.c
   bdb/fb.c

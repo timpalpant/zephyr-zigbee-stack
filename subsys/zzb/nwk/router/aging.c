@@ -76,6 +76,7 @@ void zzb_nwk_child_alive(struct zzb_node *node, struct zzb_nwk_neighbor *child)
 		return;
 	}
 
+	child->alive = true;
 	/* The end device timeout does not apply to a router */
 	child->expires = child->device_type == ZZB_NWK_DEVICE_ROUTER
 				 ? INT64_MAX

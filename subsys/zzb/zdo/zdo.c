@@ -17,11 +17,16 @@ void zzb_zdo_init(struct zzb_node *node)
 	/* Safe on the zeroed struct of a new node */
 	k_work_cancel_delayable(&node->zdo.channel_timer);
 	k_work_cancel_delayable(&node->zdo.client_timer);
+	k_work_cancel_delayable(&node->zdo.parent_timer);
 	node->zdo = (struct zzb_zdo){
 		.tsn = sys_rand8_get(),
 	};
 	zzb_zdo_mgmt_init(node);
 	zzb_zdo_client_init(node);
+	if (IS_ENABLED(CONFIG_ZZB_ROUTER_CAPABLE)) {
+		zzb_zdo_parent_init(node);
+	}
+
 	zzb_nwk_poll_hold(node, ZZB_NWK_HOLD_ZDO, false);
 }
 

@@ -139,6 +139,8 @@ struct zzb_nwk_neighbor {
 	/* Device timeout of a child (R22 Table 3.52), and k_uptime_get() at its end */
 	uint8_t timeout;
 	int64_t expires;
+	/* The child has sent a frame since the router started (Keepalive Received) */
+	bool alive;
 	/* A leave command is on its way to the child */
 	bool leaving;
 	uint8_t lqi;

@@ -5,3 +5,9 @@ tests:
     platform_allow:
       - native_sim
       - native_sim/native/64
+  zzb.unit.zdo.router:
+    platform_allow:
+      - native_sim
+      - native_sim/native/64
+    extra_configs:
+      - CONFIG_ZZB_ROUTER_CAPABLE=y

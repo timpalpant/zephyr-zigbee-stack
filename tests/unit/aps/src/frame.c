@@ -291,18 +291,63 @@ ZTEST(zzb_aps_frame, test_confirm_key)
 	check_cmd_round_trip(bytes, sizeof(bytes), &expected);
 }
 
+ZTEST(zzb_aps_frame, test_update_device)
+{
+	static const uint8_t bytes[] = {0x06, 0x77, 0x66, 0x55, 0x44, 0x33,
+					0x22, 0x11, 0x00, 0x34, 0x12, 0x03};
+	const struct zzb_aps_cmd expected = {
+		.id = ZZB_APS_CMD_UPDATE_DEVICE,
+		.update_device.ext_addr = 0x0011223344556677ULL,
+		.update_device.short_addr = 0x1234,
+		.update_device.status = ZZB_APS_DEVICE_TC_REJOIN,
+	};
+
+	check_cmd_round_trip(bytes, sizeof(bytes), &expected);
+}
+
+ZTEST(zzb_aps_frame, test_remove_device)
+{
+	static const uint8_t bytes[] = {0x07, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11, 0x00};
+	const struct zzb_aps_cmd expected = {
+		.id = ZZB_APS_CMD_REMOVE_DEVICE,
+		.remove_device = 0x0011223344556677ULL,
+	};
+
+	check_cmd_round_trip(bytes, sizeof(bytes), &expected);
+}
+
+/* The tunneled frame is the rest of the command: at least headers, a command ID and the MIC */
+ZTEST(zzb_aps_frame, test_tunnel)
+{
+	uint8_t bytes[9 + 21] = {0x0e, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11, 0x00, 0x21};
+	uint8_t written[sizeof(bytes)];
+	struct zzb_aps_cmd cmd;
+
+	bytes[sizeof(bytes) - 1] = 0xaa;
+	zassert_equal(zzb_aps_cmd_parse(bytes, sizeof(bytes), &cmd), sizeof(bytes));
+	zassert_equal(cmd.id, ZZB_APS_CMD_TUNNEL);
+	zassert_equal(cmd.tunnel.dst, 0x0011223344556677ULL);
+	zassert_equal_ptr(cmd.tunnel.frame, bytes + 9);
+	zassert_equal(cmd.tunnel.len, 21);
+
+	zassert_equal(zzb_aps_cmd_write(&cmd, written), sizeof(bytes));
+	zassert_mem_equal(written, bytes, sizeof(bytes));
+
+	zassert_equal(zzb_aps_cmd_parse(bytes, 9 + 19, &cmd), -EINVAL);
+	zassert_equal(zzb_aps_cmd_parse(bytes, 9 + 20, &cmd), 9 + 20);
+}
+
 ZTEST(zzb_aps_frame, test_rejected_commands)
 {
-	/* Update Device belongs to the router */
-	static const uint8_t update_device[] = {0x06, 0x77, 0x66, 0x55, 0x44, 0x33,
-						0x22, 0x11, 0x00, 0x34, 0x12, 0x00};
+	/* APS_CMD_SKKE_1 of the high security mode, which R22 has not */
+	static const uint8_t skke[] = {0x01, 0x00};
 	static const uint8_t reserved_key_type[] = {0x05, 0x02};
 	static const uint8_t reserved_request_type[] = {0x08, 0x01};
 	static const uint8_t confirm_key[] = {0x10, 0x00, 0x04, 0xe5, 0x01, 0x30,
 					      0x38, 0x9c, 0x38, 0xc1, 0xa4};
 	struct zzb_aps_cmd cmd;
 
-	zassert_equal(zzb_aps_cmd_parse(update_device, sizeof(update_device), &cmd), -ENOTSUP);
+	zassert_equal(zzb_aps_cmd_parse(skke, sizeof(skke), &cmd), -ENOTSUP);
 	zassert_equal(zzb_aps_cmd_parse(reserved_key_type, sizeof(reserved_key_type), &cmd),
 		      -ENOTSUP);
 	zassert_equal(zzb_aps_cmd_parse(reserved_request_type, sizeof(reserved_request_type), &cmd),

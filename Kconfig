@@ -49,12 +49,13 @@ config ZZB_MAC
 	  IEEE 802.15.4 MAC sublayer. Tests that fake the MAC turn it off.
 
 config ZZB_ROUTER_CAPABLE
-	bool "Parent side of the MAC and of NWK"
-	depends on (ZZB_MAC || ZZB_NWK) && !ZZB_APS
+	bool "Router"
 	help
-	  Beacons, association responses, the indirect queue, the frame pending
-	  table of the radio, address allocation and the child table. APS has no
-	  parent side yet, so only the MAC and NWK tests can enable it.
+	  The parent side of the stack: beacons, association responses, the
+	  indirect queue, the frame pending table of the radio, address
+	  allocation, the child table, and the reports to the trust center. A
+	  node is a router when the application sets the router member of its
+	  configuration.
 
 config ZZB_CHILD_COUNT
 	int "Children of a router"

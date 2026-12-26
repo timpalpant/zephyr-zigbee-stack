@@ -51,6 +51,7 @@ static void load_child(struct zzb_node *node, const uint8_t *p)
 	zzb_nwk_child_set_capability(node, nb, p[10]);
 	nb->timeout = MIN(p[11], ZZB_NWK_ED_TIMEOUT_MAX);
 	zzb_nwk_child_alive(node, nb);
+	nb->alive = false;
 }
 
 int zzb_nwk_router_load(struct zzb_node *node, size_t len, settings_read_cb read_cb, void *cb_arg)

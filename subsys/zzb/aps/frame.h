@@ -63,8 +63,11 @@ int zzb_aps_hdr_parse(const uint8_t *p, size_t len, struct zzb_aps_hdr *hdr);
 
 enum zzb_aps_cmd_id {
 	ZZB_APS_CMD_TRANSPORT_KEY = 0x05,
+	ZZB_APS_CMD_UPDATE_DEVICE = 0x06,
+	ZZB_APS_CMD_REMOVE_DEVICE = 0x07,
 	ZZB_APS_CMD_REQUEST_KEY = 0x08,
 	ZZB_APS_CMD_SWITCH_KEY = 0x09,
+	ZZB_APS_CMD_TUNNEL = 0x0e,
 	ZZB_APS_CMD_VERIFY_KEY = 0x0f,
 	ZZB_APS_CMD_CONFIRM_KEY = 0x10,
 };
@@ -80,6 +83,14 @@ enum zzb_aps_key_type {
 enum zzb_aps_request_key_type {
 	ZZB_APS_REQUEST_APP_LINK = 0x02,
 	ZZB_APS_REQUEST_TC_LINK = 0x04,
+};
+
+/* Status of Update Device (R22 Table 4-14) */
+enum zzb_aps_device_status {
+	ZZB_APS_DEVICE_SECURED_REJOIN = 0x00,
+	ZZB_APS_DEVICE_UNSECURED_JOIN = 0x01,
+	ZZB_APS_DEVICE_LEFT = 0x02,
+	ZZB_APS_DEVICE_TC_REJOIN = 0x03,
 };
 
 struct zzb_aps_cmd {
@@ -99,12 +110,25 @@ struct zzb_aps_cmd {
 			bool initiator;
 		} transport_key;
 		struct {
+			uint64_t ext_addr;
+			uint16_t short_addr;
+			enum zzb_aps_device_status status;
+		} update_device;
+		/* ZZB_APS_CMD_REMOVE_DEVICE: the device to remove */
+		uint64_t remove_device;
+		struct {
 			enum zzb_aps_request_key_type type;
 			/* Application link key */
 			uint64_t partner;
 		} request_key;
 		/* ZZB_APS_CMD_SWITCH_KEY */
 		uint8_t switch_key_seq;
+		/* A secured command for dst; frame points into the parsed command */
+		struct {
+			uint64_t dst;
+			const uint8_t *frame;
+			size_t len;
+		} tunnel;
 		struct {
 			enum zzb_aps_key_type type;
 			uint64_t src;

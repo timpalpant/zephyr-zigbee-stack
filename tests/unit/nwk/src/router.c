@@ -733,6 +733,9 @@ ZTEST(zzb_nwk_router, test_children_survive_a_restart)
 	zassert_equal(zzb_mac_add_child_fake.call_count, 1);
 	zassert_equal(zzb_mac_add_child_fake.arg1_val, DEVICE_SHORT);
 	zassert_false(is_known(NEW_EUI64), "it has no network key");
+	zassert_false(nb->alive);
+	zzb_mlme_poll_ind(router, DEVICE_SHORT, true);
+	zassert_true(nb->alive);
 
 	start();
 	zassert_equal(beacon.depth, 4);

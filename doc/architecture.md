@@ -24,11 +24,12 @@ subsys/zzb/
             coord/   beacon.c assoc_resp.c indirect.c fpb.c
   nwk/      nwk.c frame.c nib.c neighbor.c addr_map.c security.c join.c rejoin.c leave.c
             ed_timeout.c status.c poll.c
-            router/  addr_alloc.c route.c link_status.c btt.c mtorr.c src_route.c
+            router/  start.c child.c child_rejoin.c aging.c addr_alloc.c store.c
+                     route.c link_status.c btt.c mtorr.c src_route.c
             coord/   formation.c concentrator.c nwk_manager.c
   sec/      ccm.c mmo.c hmac.c aux_hdr.c key_cache.c install_code.c
-  aps/      aps.c frame.c apsde.c ack_dup.c keys.c security.c cmd.c binding.c group.c tunnel.c
-  zdo/      zdo.c server.c desc.c mgmt.c client.c
+  aps/      aps.c frame.c apsde.c ack_dup.c keys.c security.c cmd.c binding.c group.c parent.c
+  zdo/      zdo.c server.c desc.c mgmt.c client.c parent.c
   bdb/      bdb.c init.c steering.c tclk.c reset.c fb.c formation.c
   zcl/      zcl.c frame.c attr.c foundation.c report.c transition.c clusters/
   tc/       trust center
@@ -196,7 +197,7 @@ The nrf5 driver sets its EUI-64 only in its iface init, which raw mode does not 
 
 ### Parent side
 
-`CONFIG_ZZB_ROUTER_CAPABLE` builds `mac/coord/` and `nwk/router/` (section 10). APS has no parent side yet, so the option requires `CONFIG_ZZB_APS` off, and only the scenarios `zzb.unit.mac.router` and `zzb.unit.nwk.router` enable it.
+`CONFIG_ZZB_ROUTER_CAPABLE` builds `mac/coord/`, `nwk/router/` (section 10), `aps/parent.c` (section 11) and `zdo/parent.c` (section 12).
 
 - `zzb_mlme_start_req()` starts the parent side: a node with a short address that is not sleepy then answers beacon requests, association requests and data requests. Commands before the start and during a scan are dropped. There are no periodic beacons (beacon order 15).
 - A beacon holds macBeaconPayload, set by NWK with `zzb_mlme_set_beacon_payload()`, and the association permit bit from macAssociationPermit. One beacon at a time is in the TX FIFO; it answers every request that arrives before it is sent.
@@ -380,7 +381,7 @@ While the node has a parent and no NLME procedure runs, NO_ACK in MCPS-DATA.conf
 
 `CONFIG_ZZB_APS` builds `aps/`, `common/fc.c` and `storage/settings.c` and selects `CONFIG_SETTINGS`. Milestone 9 implements the end device side: data service, acknowledgements, retransmissions, duplicate rejection, link-key security and the key commands a joining device exchanges with the trust center.
 
-- The binding table serves ZDO Bind/Unbind and APSDE-DATA with binding (milestone 10). The group table serves the Groups and Scenes servers (milestone 13). Tunnel, Update Device and Remove Device are part of the router (milestone 21).
+- The binding table serves ZDO Bind/Unbind and APSDE-DATA with binding (milestone 10). The group table serves the Groups and Scenes servers (milestone 13). Update Device, Remove Device and Tunnel belong to the parent side (below).
 - Application link keys are excluded: Request Key asks only for the trust center link key, and a received application link key is dropped.
 - The primitives are internal and run on the stack thread, as in NWK. The `zzb_apsde_data_conf()`, `zzb_apsde_data_ind()`, `zzb_apsme_transport_key_ind()` and `zzb_apsme_switch_key_ind()` callbacks are defined by ZDO (section 12). `zzb_apsme_confirm_key_ind()` is defined by BDB (section 13). The public tier 1 API (section 18) is not part of milestone 10.
 
@@ -389,7 +390,7 @@ While the node has a parent and no NLME procedure runs, NO_ACK in MCPS-DATA.conf
 `aps/frame.c` is a byte codec in the style of `nwk/frame.c`.
 
 - The header struct holds the frame type, delivery mode, ack format, security, ack request and extended header flags, the destination endpoint, group address, cluster, profile, source endpoint and APS counter. The parser rejects inter-PAN frames and fragmented frames (fragmentation sub-field not 0) with `-ENOTSUP` and nonzero reserved fields with `-EINVAL`.
-- Commands: Transport Key with its three key descriptors, Request Key, Switch Key, Verify Key and Confirm Key. Other command identifiers give `-ENOTSUP`.
+- Commands: Transport Key with its three key descriptors, Update Device, Remove Device, Request Key, Switch Key, Tunnel, Verify Key and Confirm Key. Other command identifiers give `-ENOTSUP`. A parsed Tunnel points to the tunneled frame in the buffer, which stays allocated until the command is processed.
 
 ### Data service
 
@@ -475,10 +476,20 @@ The end device processes the commands a trust center sends (R22 4.4.1.3, 4.4.1.5
 - Switch Key is accepted while the network key is not pending, with APS security under the trust center entry, or without it from network address 0x0000 with NWK security (R22 4.4.1.3). `zzb_apsme_switch_key_ind(node, src_addr, seq)` follows, and ZDO calls `zzb_nlme_set_active_key()`.
 - BDB 10.2.3 and R22 4.9.3 tell a node with an updated trust center link key to ignore trust center commands not secured with it. R22 Table 4-7 forbids APS security on Switch Key, and R22 4.4.1.5 and 4.6.3.4.1 broadcast network key updates with NWK security only, so (b) and Switch Key without APS security are accepted.
 - Confirm Key is accepted under the trust center entry, as NWK unicast, with the destination address field equal to the EUI-64 of the node. With SUCCESS and the trust center link key type the entry becomes verified with incoming frame counter 0, and its record is saved. `zzb_apsme_confirm_key_ind(node, status, src_addr, key_type)` follows for every accepted Confirm Key. A Confirm Key with a failure status has no APS security (R22 4.4.8.1.3 step 3a) and is dropped; BDB then fails by timeout.
-- Request Key, Verify Key, Update Device, Remove Device, Tunnel and unknown commands are dropped.
+- Request Key, Verify Key, Update Device and unknown commands are dropped, on an end device also Remove Device and Tunnel.
 - `zzb_apsme_request_key_req(node, dst_addr)` requests the trust center link key (R22 4.4.5.1). It returns `-EINVAL` when dst_addr is not apsTrustCenterAddress and `-ENOENT` without a provisional or verified entry for it. The command is secured with the entry as data key and goes to 0x0000.
 - `zzb_apsme_verify_key_req(node, dst_addr, key_type)` follows R22 4.4.7.1.3: `-EINVAL` for a key type other than the trust center link key or a destination other than apsTrustCenterAddress, `-ENOENT` without an entry. The command carries the EUI-64 of the node and HMAC(key, 0x03), has no APS security and goes to 0x0000.
 - Commands are sent without acknowledgement request (R22 4.4.10); R23 4.4.11 requests one, and R22 is normative here. Received commands that request an acknowledgement are acknowledged.
+
+### Parent side
+
+`aps/parent.c` connects the children of a router with the trust center (R22 4.6.3.2.1, 4.6.3.6.2, 4.6.3.7.2).
+
+- `zzb_nlme_join_ind()` sends Update Device to the trust center: status 0x01 for an association, 0x00 for a secured rejoin and 0x03 for a trust center rejoin (R22 Table 4-32). `zzb_nlme_child_leave_ind()` sends status 0x02, unless the child leaves to rejoin.
+- Update Device has APS security with the trust center entry as data key. Under a global key a second copy without APS security follows, since a trust center of R20 or earlier does not accept the first; R22 4.4.1.4 allows both copies. Without a provisional or verified entry nothing is sent. A lost Update Device is not repeated: the device does not get the network key, and its next join sends another one.
+- Tunnel is accepted from network address 0x0000 without APS security or under the trust center entry (R22 Table 4-6). The tunneled frame goes unchanged to the child without NWK security, and only to an unauthenticated child, since the others drop such frames (R22 4.6.3.2.3).
+- Remove Device needs APS security under the trust center entry as data key. `zzb_apsme_remove_device_ind(node, ext_addr)` passes it to ZDO.
+- A Transport Key for another device is dropped. R22 4.4.2.3 sends it on without NWK security, and its APS security ends at the router, so the network key would be readable on air. Zigbee 3.0 trust centers use Tunnel.
 
 ## 12. ZDO
 
@@ -507,7 +518,7 @@ The end device processes the commands a trust center sends (R22 4.4.1.3, 4.4.1.5
 - A unicast request without a handler gets a response of the TSN and NOT_SUPPORTED (0x84); such a broadcast is dropped (R22 2.4.4.1). A supported request with a short payload is dropped.
 - Responses (cluster bit 15 set) go to the transaction table of the client; responses that match no transaction are dropped.
 - A received Device_annce updates the nwkAddressMap entry of its IEEE address, when there is one (R22 2.5.4.5.5); it adds no entry. Address conflict detection from Device_annce is optional for an end device (PICS NLF31, NLF32) and is not implemented. A binding to an IEEE address that is not the trust center, a neighbor or in nwkAddressMap is accepted but skipped when sending (section 11).
-- Parent_annce is dropped (R22 2.4.3.1.12).
+- An end device drops Parent_annce (R22 2.4.3.1.12).
 
 ### Server
 
@@ -516,12 +527,13 @@ Addresses (R22 2.4.3.1.1, 2.4.3.1.2):
 - NWK_addr_req for the EUI-64 of the node and IEEE_addr_req for its network address get SUCCESS with both addresses. Request type 0x01 (extended) adds NumAssocDev 0 without the start index and the list.
 - Without a match a unicast request gets DEVICE_NOT_FOUND, with the requested IEEE address and 0xffff in NWK_addr_rsp, and with 0xffffffffffffffff and the requested network address in IEEE_addr_rsp. A broadcast request without a match gets no response: R22 2.4.3.1.2 asks for an IEEE_addr_rsp also then, and R22 2.4.4.1, which forbids error responses to broadcasts, is applied.
 - A unicast request with a request type above 0x01 gets INV_REQUESTTYPE with the addresses of the node.
+- A router also answers for its children that have the network key. Its extended response has the number of children listed, the start index and the network addresses of the children from the start index.
 
 Descriptors (R22 2.3.2, 2.4.4.2):
 
 | Node descriptor field | Value |
 |---|---|
-| Logical type | 2, end device |
+| Logical type | 2, end device, or 1, router |
 | Complex and user descriptor available, APS flags | 0 |
 | Frequency band | 2.4 GHz (octet 1 is 0x40) |
 | MAC capability flags | nwkCapabilityInformation |
@@ -531,7 +543,7 @@ Descriptors (R22 2.3.2, 2.4.4.2):
 | Descriptor capability field | 0 |
 
 - The power descriptor reports current power mode 0 (receiver synchronized with RxOnWhenIdle), on a sleepy node 1 (receiver comes on periodically, R22 Table 2-35), the power source of the device definition as available and current source, and level 100 % (0xc). The battery level comes with the Power Configuration cluster (milestone 14).
-- Node_Desc_req, Power_Desc_req and Active_EP_req for another network address get INV_REQUESTTYPE without a descriptor; Active_EP_rsp then has count 0. Active_EP_rsp lists the endpoints in the order of the device definition.
+- Node_Desc_req, Power_Desc_req and Active_EP_req for another network address get INV_REQUESTTYPE without a descriptor; Active_EP_rsp then has count 0. A router answers these requests, Simple_Desc_req and Match_Desc_req with NO_DESCRIPTOR for a child, since it caches no descriptors, and with DEVICE_NOT_FOUND for other addresses. Active_EP_rsp lists the endpoints in the order of the device definition.
 - A simple descriptor lists the server instances of the endpoint as input clusters and the client instances as output clusters, in the order of the endpoint.
 - Simple_Desc_req: endpoint 0 or 0xff gives INVALID_EP, then another network address INV_REQUESTTYPE, then an endpoint not in the device definition NOT_ACTIVE, all with length 0 (R22 2.4.4.2.5). A descriptor longer than apscMaxDescriptorSize gets no response.
 - Match_Desc_req (R22 2.4.4.2.7) for the network address of the node or a broadcast address matches an endpoint whose profile equals the requested one, or any profile when the request has 0xffff, and which has an input cluster of the request input list or an output cluster of the request output list. A request for another address gets INV_REQUESTTYPE as unicast, with the network address and match length 0 as in Figure 2-70 (the text of 2.4.4.2.7 omits the address), and is dropped as broadcast. Without a match a broadcast gets no response and a unicast gets SUCCESS with match length 0. A SUCCESS response carries the network address of the node, also for a broadcast address in the request.
@@ -544,13 +556,23 @@ Bindings (R22 2.4.3.2.2, 2.4.3.2.3):
 Management (R22 2.4.3.3, 2.4.4.4):
 
 - Mgmt_Lqi_rsp lists the neighbor entries with a relationship. A record holds nwkExtendedPANID, the extended address (0xffffffffffffffff when unknown), the network address, the device type, RxOnWhenIdle (1 for a coordinator or router, 2 unknown for an end device), the relationship, permit joining 2 (unknown), the depth (0 for the coordinator, from the beacon for a router) and the LQI. The NWK record does not store the depth, so after a reboot a router parent is reported with depth 0; the router (milestone 20) needs the depth of its parent for its own beacon and stores it.
+- For a child of a router the record has its RxOnWhenIdle and the depth of the router + 1. An unauthenticated child is left out, since the relationship field has no value for it.
 - Mgmt_Bind_rsp lists the binding entries with the EUI-64 of the node as source address; an empty table gives SUCCESS with zero counts and no list.
 - Both responses hold as many whole records from the start index as fit in `ZZB_APS_MAX_ASDU`: 3 neighbor records, or 3 bindings with an IEEE destination. A start index past the end gives SUCCESS with list count 0. R22 Table 2-129 limits the neighbor records to two, a value derived from the 802.15.4-2003 frame size.
-- Mgmt_Permit_Joining_req, mandatory (R22 Table 2-126), gets INVALID_REQUEST (0xc2) as unicast, the NLME-PERMIT-JOINING.confirm status of an end device (R22 3.2.2.7.3).
+- Mgmt_Permit_Joining_req, mandatory (R22 Table 2-126), gets INVALID_REQUEST (0xc2) as unicast, the NLME-PERMIT-JOINING.confirm status of an end device (R22 3.2.2.7.3). A router calls `zzb_nlme_permit_joining_req()` with the duration, 0xff as 0xfe (R22 2.4.3.3.7), and answers a unicast with SUCCESS, or INVALID_REQUEST before its start. TC_Significance has no effect outside the trust center.
 - Mgmt_Leave_req (R22 2.4.3.3.5, 3.6.1.10.3.1) for the EUI-64 of the node or 0 gets Mgmt_Leave_rsp SUCCESS with handle 0xfe. Its APSDE-DATA.confirm with any status, or the failure to send it, calls `zzb_bdb_leave(node, rejoin)`, and BDB leaves (section 13). Remove children is ignored. The rejoin flag comes from the request, as in R23; R22 sets it to FALSE. A coordinator that sets rejoin expects the device back, and removal from ZHA sends rejoin 0, so both readings behave alike there. ZDO keeps the flag until the confirm. Another device address gets UNKNOWN_DEVICE (0xc8), the NLME-LEAVE.confirm status for a device that is not a child (R22 3.2.2.18.3).
 - Mgmt_NWK_Update_req (R22 2.4.3.3.9, Annex E) with scan duration 0xfe changes the channel. The channel mask must have exactly one bit of channels 11 to 26 on page 0; otherwise a unicast gets Mgmt_NWK_Update_notify INVALID_REQUEST (0xc2). A valid request gets no response. After nwkNetworkBroadcastDeliveryTime (`ZZB_NWK_BROADCAST_DELIVERY_MS`, 9 s at 2.4 GHz) ZDO calls `zzb_nlme_set_channel()` with the nwkUpdateId of the request; an error is ignored, since BDB finds the network by a rejoin on all channels (section 17). A new request during the wait replaces the pending one. R22 Annex E increments nwkUpdateId; ZDO copies it from the request, as R23 Annex E does, because the beacons of the network carry the value of the network manager and parent selection for a rejoin compares it with nwkUpdateId (section 10). The copy equals that value also after a missed update.
 - Scan duration 0xff is dropped: the stack keeps neither apsChannelMaskList nor nwkManagerAddr, and an end device that missed a channel change finds the network by a rejoin on all channels (section 17).
 - Scan durations 0x00 to 0x05 request an energy scan, which the MAC does not have: a unicast gets Mgmt_NWK_Update_notify NOT_SUPPORTED with the status only, a broadcast is dropped (PICS AZD801: optional for end devices). Other scan durations get INVALID_REQUEST as unicast. The transmission and failure counters of Annex E are not kept.
+
+### Parent side
+
+`zdo/parent.c` (R22 2.4.3.1.12, 2.4.4.2.22):
+
+- Remove Device for a child calls `zzb_nlme_remove_child_req()`, for the node itself `zzb_bdb_leave()`, both without rejoin.
+- `zzb_zdo_parent_annce_start(node)`, called by BDB after a restart, starts apsParentAnnounceTimer: 10 s plus up to 10 s of jitter. Parent_annce then goes to 0xfffc with the IEEE addresses of the end device children, 10 in a frame. More children follow after another wait, without those heard in the meantime. Without children nothing is sent. A Parent_annce received as broadcast starts a running timer again.
+- Parent_annce_rsp names the end devices of a received Parent_annce that are children of the router and have sent a frame since its start (`alive` in the neighbor entry, Keepalive Received in R22), 9 in a frame.
+- A received Parent_annce_rsp removes its end devices from the children, without Update Device: they are on the other router.
 
 ### Client
 

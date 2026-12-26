@@ -28,4 +28,5 @@ target_sources_ifdef(CONFIG_ZZB_ROUTER_CAPABLE app PRIVATE
   src/mesh.c
   src/route.c
   src/router.c
+  src/src_route.c
 )

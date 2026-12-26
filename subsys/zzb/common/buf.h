@@ -32,6 +32,8 @@ struct zzb_mac_addr {
 #define ZZB_FRAME_ACK_FPB  BIT(3)
 /* zzb_frame_meta.flags: a frame of the MAC itself, without MCPS-DATA.confirm */
 #define ZZB_FRAME_NO_CONF  BIT(4)
+/* zzb_frame_meta.flags: the NWK header has a source route */
+#define ZZB_FRAME_SRC_RTE  BIT(5)
 
 struct zzb_frame_meta {
 	struct zzb_mac_addr src;

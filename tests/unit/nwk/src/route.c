@@ -409,7 +409,7 @@ ZTEST(zzb_nwk_route, test_radius_ends)
 	zassert_equal(zzb_nlde_data_ind_fake.call_count, 1);
 }
 
-/* The router discovers routes for its end device children, and tells other sources of the failure */
+/* The router discovers routes for its children, and tells other sources of the failure */
 ZTEST(zzb_nwk_route, test_relay_without_a_route)
 {
 	uint16_t child = add_child(router, CHILD_EUI64, ZZB_NWK_CAP_RX_ON_IDLE)->short_addr;

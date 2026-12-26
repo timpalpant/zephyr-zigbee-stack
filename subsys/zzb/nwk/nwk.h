@@ -90,6 +90,8 @@ enum zzb_nwk_status_code {
 	ZZB_NWK_CODE_LINK_FAILURE = 0x02,
 	ZZB_NWK_CODE_INDIRECT_EXPIRY = 0x06,
 	ZZB_NWK_CODE_PARENT_LINK_FAILURE = 0x09,
+	ZZB_NWK_CODE_SRC_ROUTE_FAILURE = 0x0b,
+	ZZB_NWK_CODE_MANY_TO_ONE_FAILURE = 0x0c,
 	ZZB_NWK_CODE_ADDR_CONFLICT = 0x0d,
 	ZZB_NWK_CODE_ADDR_UPDATE = 0x10,
 };
@@ -206,6 +208,11 @@ struct zzb_nwk_route {
 	uint16_t next_hop;
 	/* k_uptime_get() of the last frame */
 	int64_t used;
+	/* From a many-to-one route request of a concentrator, which can have no route cache */
+	bool many_to_one;
+	bool no_cache;
+	/* A route record goes before the next data frame */
+	bool record_required;
 };
 
 /* Route discovery table entry (R22 Table 3-68); expires is an uptime in ms */

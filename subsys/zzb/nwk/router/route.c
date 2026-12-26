@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <zephyr/kernel.h>
 #include <zephyr/net_buf.h>
+#include <zephyr/random/random.h>
 
 #include "common/buf.h"
 #include "common/node.h"
@@ -59,12 +60,13 @@ struct zzb_nwk_route *zzb_nwk_route_set(struct zzb_node *node, uint16_t dst, uin
 {
 	struct zzb_nwk_route *route = entry_for(node, dst);
 
-	*route = (struct zzb_nwk_route){
-		.in_use = true,
-		.dst = dst,
-		.next_hop = next_hop,
-		.used = k_uptime_get(),
-	};
+	if (!route->in_use) {
+		*route = (struct zzb_nwk_route){.in_use = true, .dst = dst, .next_hop = next_hop};
+	}
+
+	route->record_required |= route->many_to_one && route->next_hop != next_hop;
+	route->next_hop = next_hop;
+	route->used = k_uptime_get();
 	return route;
 }
 
@@ -75,6 +77,11 @@ static void remove_route(struct zzb_node *node, uint16_t dst)
 	if (route != NULL) {
 		route->in_use = false;
 	}
+}
+
+static uint16_t mac_src(const struct zzb_frame_meta *meta)
+{
+	return meta->src.mode == ZZB_MAC_ADDR_SHORT ? meta->src.short_addr : NO_ADDR;
 }
 
 static bool is_ed_child(const struct zzb_nwk_neighbor *nb)
@@ -88,7 +95,7 @@ bool zzb_nwk_is_ed_child(struct zzb_node *node, uint16_t addr)
 }
 
 /* The next hop of the route to dst, or NO_ADDR without a route over a link that works */
-static uint16_t route_hop(struct zzb_node *node, uint16_t dst, uint16_t mac_src)
+static uint16_t route_hop(struct zzb_node *node, uint16_t dst, uint16_t prev)
 {
 	struct zzb_nwk_route *route = zzb_nwk_route_find(node, dst);
 	const struct zzb_nwk_neighbor *nb;
@@ -99,7 +106,7 @@ static uint16_t route_hop(struct zzb_node *node, uint16_t dst, uint16_t mac_src)
 
 	nb = zzb_nwk_neighbor_find_short(node, route->next_hop);
 	/* A frame that comes from its next hop would circle */
-	if (nb == NULL || !zzb_nwk_link_up(nb) || route->next_hop == mac_src) {
+	if (nb == NULL || !zzb_nwk_link_up(nb) || route->next_hop == prev) {
 		route->in_use = false;
 		return NO_ADDR;
 	}
@@ -108,7 +115,7 @@ static uint16_t route_hop(struct zzb_node *node, uint16_t dst, uint16_t mac_src)
 	return route->next_hop;
 }
 
-static uint16_t next_hop(struct zzb_node *node, uint16_t dst, uint16_t mac_src)
+static uint16_t next_hop(struct zzb_node *node, uint16_t dst, uint16_t prev)
 {
 	const struct zzb_nwk_neighbor *nb = zzb_nwk_neighbor_find_short(node, dst);
 
@@ -117,17 +124,20 @@ static uint16_t next_hop(struct zzb_node *node, uint16_t dst, uint16_t mac_src)
 		return dst;
 	}
 
-	return route_hop(node, dst, mac_src);
+	return route_hop(node, dst, prev);
 }
 
 /* Returns -EHOSTUNREACH without a route */
 static int forward(struct zzb_node *node, struct net_buf *buf, const struct zzb_nwk_hdr *hdr)
 {
-	const struct zzb_mac_addr *src = &zzb_frame_meta(buf)->src;
-	uint16_t hop = next_hop(node, hdr->dst,
-				src->mode == ZZB_MAC_ADDR_SHORT ? src->short_addr : NO_ADDR);
+	uint16_t hop = next_hop(node, hdr->dst, mac_src(zzb_frame_meta(buf)));
 
-	return hop == NO_ADDR ? -EHOSTUNREACH : zzb_nwk_transmit(node, buf, hdr, hop, true);
+	if (hop == NO_ADDR) {
+		return -EHOSTUNREACH;
+	}
+
+	zzb_nwk_record_route(node, hdr, hop);
+	return zzb_nwk_transmit(node, buf, hdr, hop, true);
 }
 
 /* Keeps the frame until the route discovery ends */
@@ -171,16 +181,35 @@ int zzb_nwk_unicast(struct zzb_node *node, struct net_buf *buf, const struct zzb
 	return wait_for_route(node, buf, hdr);
 }
 
-/* Tells src that its frame to addr is lost; without a route the command goes back to mac_src */
-static void send_status(struct zzb_node *node, uint8_t code, uint16_t src, uint16_t addr,
-			const struct zzb_mac_addr *mac_src)
+/* A random router neighbor other than except, or NO_ADDR */
+static uint16_t random_router(struct zzb_node *node, uint16_t except)
+{
+	uint16_t addr = NO_ADDR;
+	uint32_t count = 0;
+
+	ARRAY_FOR_EACH_PTR(node->nwk.neighbors, nb) {
+		if (zzb_nwk_link_cost(nb) != 0 && nb->short_addr != except &&
+		    sys_rand32_get() % ++count == 0) {
+			addr = nb->short_addr;
+		}
+	}
+
+	return addr;
+}
+
+/*
+ * Sends a network status about addr to dst, whose frame is lost or whose many-to-one route has
+ * failed. Without a route the command goes to the neighbor fallback.
+ */
+static void send_status(struct zzb_node *node, uint8_t code, uint16_t dst, uint16_t addr,
+			uint16_t fallback)
 {
 	struct zzb_nwk_hdr hdr = {
 		.type = ZZB_NWK_FRAME_CMD,
 		.flags = ZZB_NWK_SECURITY | ZZB_NWK_SRC_IEEE,
-		.dst = src,
+		.dst = dst,
 		.radius = ZZB_NWK_DEFAULT_RADIUS,
-		.dst_ext = zzb_nwk_ext_addr(node, src),
+		.dst_ext = zzb_nwk_ext_addr(node, dst),
 	};
 	const struct zzb_nwk_cmd cmd = {
 		.id = ZZB_NWK_CMD_NWK_STATUS,
@@ -200,8 +229,8 @@ static void send_status(struct zzb_node *node, uint8_t code, uint16_t src, uint1
 
 	zzb_nwk_complete_hdr(node, &hdr);
 	err = forward(node, buf, &hdr);
-	if (err == -EHOSTUNREACH && mac_src->mode == ZZB_MAC_ADDR_SHORT) {
-		err = zzb_nwk_transmit(node, buf, &hdr, mac_src->short_addr, true);
+	if (err == -EHOSTUNREACH && fallback != NO_ADDR) {
+		err = zzb_nwk_transmit(node, buf, &hdr, fallback, true);
 	}
 
 	if (err) {
@@ -213,7 +242,7 @@ static void send_status(struct zzb_node *node, uint8_t code, uint16_t src, uint1
 static void report_failure(struct zzb_node *node, const struct zzb_frame_meta *meta, uint8_t code)
 {
 	if (meta->handle == ZZB_NWK_RELAY_HANDLE && !zzb_nwk_is_broadcast(meta->nwk_dst)) {
-		send_status(node, code, meta->nwk_src, meta->nwk_dst, &meta->src);
+		send_status(node, code, meta->nwk_src, meta->nwk_dst, mac_src(meta));
 	}
 }
 
@@ -222,6 +251,8 @@ void zzb_nwk_route_tx_status(struct zzb_node *node, const struct zzb_frame_meta 
 {
 	const struct zzb_nwk_neighbor *nb =
 		zzb_nwk_neighbor_find_short(node, meta->dst.short_addr);
+	const struct zzb_nwk_route *route;
+	bool many_to_one;
 
 	if (status == ZZB_MAC_STATUS_TRANSACTION_EXPIRED) {
 		report_failure(node, meta, ZZB_NWK_CODE_INDIRECT_EXPIRY);
@@ -233,8 +264,24 @@ void zzb_nwk_route_tx_status(struct zzb_node *node, const struct zzb_frame_meta 
 		return;
 	}
 
+	if (meta->flags & ZZB_FRAME_SRC_RTE) {
+		report_failure(node, meta, ZZB_NWK_CODE_SRC_ROUTE_FAILURE);
+		return;
+	}
+
+	route = zzb_nwk_route_find(node, meta->nwk_dst);
+	many_to_one = route != NULL && route->many_to_one;
 	remove_route(node, meta->nwk_dst);
-	report_failure(node, meta, ZZB_NWK_CODE_LINK_FAILURE);
+	if (!many_to_one) {
+		report_failure(node, meta, ZZB_NWK_CODE_LINK_FAILURE);
+		return;
+	}
+
+	/* All neighbors have a route to the concentrator (R22 3.6.3.7.1) */
+	if (meta->handle <= ZZB_NWK_RELAY_HANDLE) {
+		send_status(node, ZZB_NWK_CODE_MANY_TO_ONE_FAILURE, meta->nwk_dst, meta->nwk_src,
+			    random_router(node, meta->dst.short_addr));
+	}
 }
 
 /* An unsent frame ends: the upper layer or the source of a relayed frame learns of it */
@@ -253,7 +300,7 @@ static void fail_pending(struct zzb_node *node, struct zzb_nwk_pending *entry)
 		return;
 	}
 
-	send_status(node, ZZB_NWK_CODE_NO_ROUTE, hdr.src, hdr.dst, &meta->src);
+	send_status(node, ZZB_NWK_CODE_NO_ROUTE, hdr.src, hdr.dst, mac_src(meta));
 	net_buf_unref(buf);
 }
 
@@ -346,12 +393,67 @@ void zzb_nwk_route_status_rx(struct zzb_node *node, const struct zzb_nwk_cmd *cm
 	}
 }
 
+/* What a relay does with a command besides sending it; returns an error for a frame to drop */
+static int relay_cmd(struct zzb_node *node, struct net_buf *buf, const struct zzb_nwk_hdr *hdr,
+		     struct zzb_nwk_cmd *cmd)
+{
+	int len = zzb_nwk_cmd_parse(buf->data, buf->len, cmd);
+
+	/* The loss of a command is not reported (R22 3.6.3.3) */
+	zzb_frame_meta(buf)->handle = ZZB_NWK_CMD_HANDLE | ZZB_NWK_CMD_NWK_STATUS;
+	/* The destination can know a command that is new to this node */
+	if (len == -ENOTSUP) {
+		return 0;
+	}
+
+	if (len < 0) {
+		return len;
+	}
+
+	if (cmd->id == ZZB_NWK_CMD_ROUTE_RECORD) {
+		return zzb_nwk_record_append(node, buf, cmd->route_record.count);
+	}
+
+	if (cmd->id == ZZB_NWK_CMD_NWK_STATUS && zzb_nwk_is_ed_child(node, hdr->dst)) {
+		zzb_nwk_route_status_rx(node, cmd);
+	}
+
+	return 0;
+}
+
+static int relay(struct zzb_node *node, struct net_buf *buf, struct zzb_nwk_hdr *hdr)
+{
+	struct zzb_nwk_cmd cmd = {0};
+	uint16_t hop;
+	int err = 0;
+
+	if (hdr->type == ZZB_NWK_FRAME_CMD) {
+		err = relay_cmd(node, buf, hdr, &cmd);
+	}
+
+	if (err) {
+		return err;
+	}
+
+	if (hdr->flags & ZZB_NWK_SRC_ROUTE) {
+		return zzb_nwk_src_route_relay(node, buf, hdr);
+	}
+
+	err = zzb_nwk_unicast(node, buf, hdr);
+	if (err != -EHOSTUNREACH || cmd.id != ZZB_NWK_CMD_NWK_STATUS ||
+	    cmd.nwk_status.code != ZZB_NWK_CODE_MANY_TO_ONE_FAILURE) {
+		return err;
+	}
+
+	hop = random_router(node, mac_src(zzb_frame_meta(buf)));
+	return hop == NO_ADDR ? err : zzb_nwk_transmit(node, buf, hdr, hop, true);
+}
+
 void zzb_nwk_relay(struct zzb_node *node, struct net_buf *buf, const struct zzb_nwk_hdr *received,
 		   size_t hdr_len)
 {
 	struct zzb_frame_meta *meta = zzb_frame_meta(buf);
 	struct zzb_nwk_hdr hdr = *received;
-	struct zzb_nwk_cmd cmd;
 	int err;
 
 	if (hdr.radius <= 1) {
@@ -366,16 +468,7 @@ void zzb_nwk_relay(struct zzb_node *node, struct net_buf *buf, const struct zzb_
 	meta->handle = ZZB_NWK_RELAY_HANDLE;
 	meta->nwk_src = hdr.src;
 	meta->nwk_dst = hdr.dst;
-	if (hdr.type == ZZB_NWK_FRAME_CMD && zzb_nwk_cmd_parse(buf->data, buf->len, &cmd) > 0 &&
-	    cmd.id == ZZB_NWK_CMD_NWK_STATUS) {
-		/* The failure of a status is not reported (R22 3.6.3.3) */
-		meta->handle = ZZB_NWK_CMD_HANDLE | ZZB_NWK_CMD_NWK_STATUS;
-		if (zzb_nwk_is_ed_child(node, hdr.dst)) {
-			zzb_nwk_route_status_rx(node, &cmd);
-		}
-	}
-
-	err = zzb_nwk_unicast(node, buf, &hdr);
+	err = relay(node, buf, &hdr);
 	if (err == 0) {
 		return;
 	}

@@ -89,6 +89,10 @@ bool zzb_nwk_router_rx(struct zzb_node *node, struct net_buf *buf,
 
 	remove_moved_child(node, hdr, mac_src);
 	if (hdr->dst == node->nwk.nib.short_addr) {
+		if (hdr->flags & ZZB_NWK_SRC_ROUTE) {
+			zzb_nwk_src_route_seen(node, hdr->src);
+		}
+
 		return true;
 	}
 

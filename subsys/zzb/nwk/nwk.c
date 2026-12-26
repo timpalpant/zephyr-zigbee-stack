@@ -81,7 +81,8 @@ int zzb_nwk_transmit(struct zzb_node *node, struct net_buf *buf, const struct zz
 	};
 	meta->nwk_dst = hdr->dst;
 	meta->nwk_src = hdr->src;
-	meta->flags = ack ? ZZB_FRAME_ACK_REQ : 0;
+	meta->flags = (ack ? ZZB_FRAME_ACK_REQ : 0) |
+		      ((hdr->flags & ZZB_NWK_SRC_ROUTE) ? ZZB_FRAME_SRC_RTE : 0);
 	if (node->router && is_sleepy_child(node, hdr, mac_dst)) {
 		meta->flags |= ZZB_FRAME_INDIRECT;
 	}

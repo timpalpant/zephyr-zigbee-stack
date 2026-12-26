@@ -139,7 +139,7 @@ void zzb_nwk_route_stop(struct zzb_node *node);
 /* The route to dst, or NULL */
 struct zzb_nwk_route *zzb_nwk_route_find(struct zzb_node *node, uint16_t dst);
 
-/* Adds or replaces the route to dst */
+/* Adds the route to dst or changes its next hop; a many-to-one route stays one */
 struct zzb_nwk_route *zzb_nwk_route_set(struct zzb_node *node, uint16_t dst, uint16_t next_hop);
 
 /* Whether addr is the address of an end device child */
@@ -152,6 +152,23 @@ bool zzb_nwk_is_ed_child(struct zzb_node *node, uint16_t addr);
  * buf stays with the caller.
  */
 int zzb_nwk_unicast(struct zzb_node *node, struct net_buf *buf, const struct zzb_nwk_hdr *hdr);
+
+/* Sets the route to a concentrator that has sent a many-to-one route request */
+void zzb_nwk_mtorr_route(struct zzb_node *node, uint16_t concentrator, uint16_t next_hop,
+			 bool no_cache);
+
+/* The concentrator has sent a source-routed frame, so its route cache has the route */
+void zzb_nwk_src_route_seen(struct zzb_node *node, uint16_t concentrator);
+
+/* Sends a route record before the frame data to next_hop if needed (R22 3.6.3.5.4) */
+void zzb_nwk_record_route(struct zzb_node *node, const struct zzb_nwk_hdr *data,
+			  uint16_t next_hop);
+
+/* Appends the node to the route record in buf, which has count relays */
+int zzb_nwk_record_append(struct zzb_node *node, struct net_buf *buf, uint8_t count);
+
+/* Sends a received source-routed frame to its next relay (R22 3.6.3.3.2); see zzb_nwk_unicast() */
+int zzb_nwk_src_route_relay(struct zzb_node *node, struct net_buf *buf, struct zzb_nwk_hdr *hdr);
 
 /* Relays a received unicast frame without security, which it takes */
 void zzb_nwk_relay(struct zzb_node *node, struct net_buf *buf, const struct zzb_nwk_hdr *received,

@@ -27,6 +27,9 @@
 #define JITTER_MIN_MS 4
 #define JITTER_MAX_MS 256
 
+/* Many-to-one sub-field of a concentrator without a route cache (R22 Table 3-50) */
+#define MANY_TO_ONE_NO_CACHE 2
+
 /* No path yet */
 #define COST_NONE UINT8_MAX
 
@@ -173,12 +176,13 @@ void zzb_nwk_rreq_rx(struct zzb_node *node, const struct zzb_nwk_hdr *hdr,
 		     const struct zzb_nwk_cmd *cmd, uint16_t mac_src)
 {
 	uint8_t cost = path_cost(node, mac_src, cmd->route_req.path_cost);
+	uint8_t many_to_one = FIELD_GET(ZZB_NWK_ROUTE_REQ_MANY_TO_ONE, cmd->route_req.options);
 	uint16_t dst = cmd->route_req.dst;
 	struct zzb_nwk_discovery *discovery;
 	struct zzb_nwk_cmd relayed_cmd = *cmd;
 	struct zzb_nwk_hdr relayed = *hdr;
 
-	if (cost == COST_NONE || zzb_nwk_is_broadcast(dst) ||
+	if (cost == COST_NONE || zzb_nwk_is_broadcast(dst) != (many_to_one != 0) ||
 	    (cmd->route_req.options & ZZB_NWK_ROUTE_REQ_MULTICAST)) {
 		return;
 	}
@@ -194,6 +198,10 @@ void zzb_nwk_rreq_rx(struct zzb_node *node, const struct zzb_nwk_hdr *hdr,
 
 	discovery->forward_cost = cost;
 	discovery->sender = mac_src;
+	if (many_to_one != 0) {
+		zzb_nwk_mtorr_route(node, hdr->src, mac_src, many_to_one == MANY_TO_ONE_NO_CACHE);
+	}
+
 	if (dst == node->nwk.nib.short_addr || zzb_nwk_is_ed_child(node, dst)) {
 		zzb_nwk_route_set(node, hdr->src, mac_src);
 		send_reply(node, discovery, 0);

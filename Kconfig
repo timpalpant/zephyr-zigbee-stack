@@ -298,6 +298,16 @@ config ZZB_NWK_ADDR_MAP_COUNT
 	  IEEE and network addresses of devices that are not neighbors, such
 	  as the destinations of bindings that finding & binding creates.
 
+config ZZB_NWK_BTT_COUNT
+	int "Broadcast transaction table entries"
+	range 1 255
+	default 32 if ZZB_ROUTER_CAPABLE
+	default 8
+	help
+	  Records of the broadcasts of the last 9 s, which drop their copies
+	  from other routers. A router drops new broadcasts while its table is
+	  full. An end device replaces its earliest record.
+
 config ZZB_NWK_ED_TIMEOUT
 	int "Requested Timeout Enumeration of the End Device Timeout Request"
 	range 0 14

@@ -272,6 +272,8 @@ void receive_frame(struct zzb_node *node, struct zzb_node *sender, const struct 
 	zzb_nwk_hdr_write(hdr, net_buf_add(buf, hdr_len));
 	net_buf_add_mem(buf, payload, len);
 	if (hdr->flags & ZZB_NWK_SECURITY) {
+		/* Saves the next watermark of the frame counter */
+		run_stack();
 		zassert_ok(zzb_nwk_secure(sender, buf, hdr_len));
 	}
 

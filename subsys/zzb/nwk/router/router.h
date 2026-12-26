@@ -10,9 +10,11 @@
 #include "mac/mac.h"
 #include "nwk/frame.h"
 
+struct net_buf;
 struct zzb_frame_meta;
 struct zzb_node;
 struct zzb_nwk_neighbor;
+struct zzb_nwk_rebroadcast;
 
 /* Settings record of the parent side */
 #define ZZB_NWK_ROUTER_KEY "nwk/router"
@@ -101,6 +103,32 @@ void zzb_nwk_link_status_rx(struct zzb_node *node, const struct zzb_nwk_hdr *hdr
 /* Counts a unicast transmission to the neighbor mac_dst */
 void zzb_nwk_link_tx_status(struct zzb_node *node, uint16_t mac_dst, enum zzb_mac_status status);
 
+/* The NWK frame of hdr and payload without security, or NULL without a buffer */
+struct net_buf *zzb_nwk_store(const struct zzb_nwk_hdr *hdr, const uint8_t *payload, size_t len);
+
+/* Sends a copy of a frame of zzb_nwk_store() to the neighbor mac_dst or as a MAC broadcast */
+int zzb_nwk_send_stored(struct zzb_node *node, const struct net_buf *frame, uint16_t mac_dst);
+
+void zzb_nwk_bcast_init(struct zzb_node *node);
+void zzb_nwk_bcast_stop(struct zzb_node *node);
+
+/*
+ * Broadcasts frame, which it takes, for the first time after delay_ms. The caller sets the other
+ * members. Returns NULL when the table is full.
+ */
+struct zzb_nwk_rebroadcast *zzb_nwk_rebroadcast_add(struct zzb_node *node, struct net_buf *frame,
+						    uint32_t delay_ms);
+
+/* Broadcasts a frame of the node with the complete header hdr (R22 3.6.5); see zzb_nwk_send() */
+int zzb_nwk_bcast_send(struct zzb_node *node, struct net_buf *buf, const struct zzb_nwk_hdr *hdr);
+
+/* Relays a broadcast that the node has received from mac_src for the first time */
+void zzb_nwk_bcast_relay(struct zzb_node *node, const struct net_buf *buf,
+			 const struct zzb_nwk_hdr *received, size_t hdr_len, uint16_t mac_src);
+
+/* The neighbor mac_src has relayed the broadcast hdr, a passive acknowledgement */
+void zzb_nwk_bcast_heard(struct zzb_node *node, const struct zzb_nwk_hdr *hdr, uint16_t mac_src);
+
 void zzb_nwk_aging_init(struct zzb_node *node);
 
 /* Gives a new child, or one that leaves, ms to become a child or to leave */
@@ -120,6 +148,12 @@ bool zzb_nwk_addr_in_use(struct zzb_node *node, uint16_t addr, uint64_t ext_addr
 
 /* A random address that is not in use (stochastic addressing) */
 uint16_t zzb_nwk_alloc_addr(struct zzb_node *node);
+
+/*
+ * Relays a received frame, without security, as needed. Returns whether the node processes it.
+ */
+bool zzb_nwk_router_rx(struct zzb_node *node, struct net_buf *buf,
+		       const struct zzb_nwk_hdr *hdr, size_t hdr_len);
 
 /* Handles a command that only a router uses; returns false for the others. buf holds cmd. */
 bool zzb_nwk_router_cmd(struct zzb_node *node, struct net_buf *buf, const struct zzb_nwk_hdr *hdr,

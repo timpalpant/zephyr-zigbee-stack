@@ -28,6 +28,9 @@ struct zzb_node;
 /* MSDU handles from 0xf0 belong to NWK command frames: 0xf0 | command identifier */
 #define ZZB_NWK_CMD_HANDLE 0xf0
 
+/* The handle of a frame that NWK relays or repeats */
+#define ZZB_NWK_RELAY_HANDLE ZZB_NWK_CMD_HANDLE
+
 /* nwkNetworkBroadcastDeliveryTime at 2.4 GHz (R22 3.5.2.1) */
 #define ZZB_NWK_BROADCAST_DELIVERY_MS 9000
 
@@ -61,6 +64,12 @@ enum zzb_nwk_ed_timeout_status {
 static inline bool zzb_nwk_is_broadcast(uint16_t addr)
 {
 	return addr == 0xffff || addr == 0xfffd || addr == 0xfffc || addr == 0xfffb;
+}
+
+/* Whether the destination is a broadcast address or, in a multicast frame, a group */
+static inline bool zzb_nwk_is_group(const struct zzb_nwk_hdr *hdr)
+{
+	return (hdr->flags & ZZB_NWK_MULTICAST) || zzb_nwk_is_broadcast(hdr->dst);
 }
 
 /* NWK layer status values (R22 Table 3-73) */
@@ -161,6 +170,32 @@ struct zzb_nwk_neighbor {
 	bool potential_parent;
 };
 
+/* Broadcast transaction record (R22 Table 3-70); expires is an uptime in ms, 0 without a record */
+struct zzb_nwk_btr {
+	uint16_t src;
+	uint8_t seq;
+	int64_t expires;
+};
+
+/* A frame that a router broadcasts again */
+struct zzb_nwk_rebroadcast {
+	/* The NWK frame without security, or NULL in a free entry */
+	struct net_buf *frame;
+	uint16_t src;
+	uint8_t seq;
+	/* Transmissions left, the time of the next one and their interval */
+	uint8_t left;
+	int64_t due;
+	uint16_t interval_ms;
+	/* The repetitions end when all router neighbors, one bit per entry, have relayed the frame */
+	bool passive_ack;
+	bool sent;
+	uint8_t relayed[DIV_ROUND_UP(CONFIG_ZZB_NEIGHBOR_COUNT, 8)];
+};
+
+/* At most a quarter of the buffers waits to be broadcast again */
+#define ZZB_NWK_REBROADCAST_COUNT COND_CODE_1(CONFIG_ZZB_ROUTER_CAPABLE, (CONFIG_ZZB_BUF_COUNT / 4), (0))
+
 /* Network descriptor of NLME-NETWORK-DISCOVERY.confirm (R22 Table 3-12) */
 struct zzb_nwk_network {
 	uint64_t ext_pan_id;
@@ -227,6 +262,7 @@ struct zzb_nwk {
 	int64_t poll_last;
 	int64_t fast_poll_end;
 	uint8_t poll_holds;
+	struct zzb_nwk_btr btt[CONFIG_ZZB_NWK_BTT_COUNT];
 	/* NLME-START-ROUTER.request has started the node */
 	bool started;
 	/* The sender of the current frame, verified by a router that has no entry for it */
@@ -238,6 +274,8 @@ struct zzb_nwk {
 	/* Sends the link status */
 	struct k_work_delayable link_timer;
 	int64_t link_sent;
+	struct zzb_nwk_rebroadcast rebroadcasts[ZZB_NWK_REBROADCAST_COUNT];
+	struct k_work_delayable bcast_timer;
 };
 
 /* Clears the NWK state. The NIB has no PAN ID, no network address and a random sequence number. */
@@ -490,6 +528,16 @@ int zzb_nwk_send(struct zzb_node *node, struct net_buf *buf, struct zzb_nwk_hdr 
 /* Sends a frame with the complete header hdr; see zzb_nwk_send() */
 int zzb_nwk_transmit(struct zzb_node *node, struct net_buf *buf, const struct zzb_nwk_hdr *hdr,
 		     uint16_t mac_dst, bool ack);
+
+/* Whether the frame in buf, without security, holds the command id */
+bool zzb_nwk_is_cmd(const struct net_buf *buf, const struct zzb_nwk_hdr *hdr, int hdr_len,
+		    enum zzb_nwk_cmd_id id);
+
+/*
+ * Records a broadcast of src. Returns -EALREADY when it has a record, or -ENOMEM on a router whose
+ * table is full.
+ */
+int zzb_nwk_btt_add(struct zzb_node *node, uint16_t src, uint8_t seq);
 
 /* Sends cmd as a command frame with hdr; see zzb_nwk_send(). Returns -ENOBUFS without a buffer. */
 int zzb_nwk_send_cmd(struct zzb_node *node, struct zzb_nwk_hdr *hdr, const struct zzb_nwk_cmd *cmd,

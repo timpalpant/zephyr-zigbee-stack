@@ -274,6 +274,33 @@ ZTEST(zzb_nwk_data, test_multicast)
 }
 
 /* R22 Table 3-69 and 3.6.6: 0xfffd and multicast frames go to devices with macRxOnWhenIdle TRUE */
+/* The parent repeats a broadcast with a new frame counter (R22 3.6.5) */
+ZTEST(zzb_nwk_data, test_repeated_broadcast)
+{
+	struct zzb_nwk_hdr hdr = {
+		.type = ZZB_NWK_FRAME_DATA,
+		.flags = ZZB_NWK_SECURITY,
+		.dst = 0xfffd,
+		.src = PARENT_SHORT,
+		.radius = 30,
+	};
+
+	receive_frame(child, parent, &hdr, nsdu, sizeof(nsdu));
+	receive_frame(child, parent, &hdr, nsdu, sizeof(nsdu));
+	zassert_equal(zzb_nlde_data_ind_fake.call_count, 1);
+
+	/* A full table loses its earliest record */
+	for (int i = 0; i < CONFIG_ZZB_NWK_BTT_COUNT; i++) {
+		k_msleep(1);
+		hdr.seq++;
+		receive_frame(child, parent, &hdr, nsdu, sizeof(nsdu));
+	}
+
+	zassert_equal(zzb_nlde_data_ind_fake.call_count, 1 + CONFIG_ZZB_NWK_BTT_COUNT);
+	receive_frame(child, parent, &hdr, nsdu, sizeof(nsdu));
+	zassert_equal(zzb_nlde_data_ind_fake.call_count, 1 + CONFIG_ZZB_NWK_BTT_COUNT);
+}
+
 ZTEST(zzb_nwk_data, test_sleepy_node_drops_frames_to_receivers_on_when_idle)
 {
 	struct zzb_nwk_hdr hdr = {

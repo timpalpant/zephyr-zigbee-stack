@@ -120,7 +120,7 @@ Every table is accessed through find/add/remove functions. The coordinator can r
 
 ## 7. Buffers
 
-- One frame is one linear `net_buf` from a stack pool; the PSDU is at most 127 bytes. The buffer user data is `struct zzb_frame_meta`: source and destination MAC addresses (addressing mode, PAN ID, short and extended address), MSDU handle, LQI, RSSI and flags (ACK request, indirect transmission, frame pending, frame pending of the ACK that the radio sent, no confirm, relayed, source route), the NWK addresses of a transmitted frame, and the expiry time of a frame in the indirect queue. `CONFIG_ZZB_BUF_COUNT` defaults to 16, and to 48 with `CONFIG_ZZB_ROUTER_CAPABLE`. Headroom covers the MAC, NWK, auxiliary security and APS headers; the MIC is appended at the tail.
+- One frame is one linear `net_buf` from a stack pool; the PSDU is at most 127 bytes. The buffer user data is `struct zzb_frame_meta`: source and destination MAC addresses (addressing mode, PAN ID, short and extended address), MSDU handle, LQI, RSSI and flags (ACK request, indirect transmission, frame pending, frame pending of the ACK that the radio sent, no confirm), the NWK addresses of a transmitted frame, and the expiry time of a frame in the indirect queue. `CONFIG_ZZB_BUF_COUNT` defaults to 16, and to 48 with `CONFIG_ZZB_ROUTER_CAPABLE`. Headroom covers the MAC, NWK, auxiliary security and APS headers; the MIC is appended at the tail.
 - RX: the radio port copies the PSDU out of the driver `net_pkt` and releases the `net_pkt` immediately, returning it to the driver RX pool.
 - TX: each radio port embeds a zeroed `struct net_pkt` that is not taken from the `net_pkt` slab, and passes it to every `tx()` with the stack buffer as the fragment. The drivers read the frame from the fragment and only control block flags from the packet.
 - Ownership: a request returning a negative error leaves the buffer with the caller. A request returning 0 takes the buffer and produces exactly one confirm. An indication passes the buffer to the upper layer.
@@ -278,7 +278,7 @@ Two functions secure and unsecure in place a buffer whose data starts at the NWK
 - Security and MCPS-DATA.request errors are returned by the request, which then leaves the buffer with the caller. MCPS-DATA.confirm produces `zzb_nlde_data_conf(node, handle, status)` with the MAC status.
 - Received data frames addressed to the node, to 0xffff or, on a node that is not sleepy, to 0xfffd produce `zzb_nlde_data_ind(node, buf, dst_addr, src_addr, security_use)` with the NSDU in the buffer and the LQI in the metadata. 0xfffd addresses the devices with macRxOnWhenIdle TRUE (R22 Table 3-69).
 - Data frames with the multicast flag (R22 3.6.6), which EmberZNet coordinators use for group frames, are passed up with destination 0xfffd; their destination field holds a group ID, which can equal the address of the node, so the flag is checked first. A sleepy node drops them, as frames to 0xfffd. NWK keeps no nwkGroupIDTable: APS drops the frames of groups without a member endpoint (section 11). An end device does not relay them. Multicast command frames are dropped. Frames with the network address of the node as source are dropped, and an end device drops frames with the end device initiator bit (R22 3.6.2.2). Command frames to the same destinations go to the command handlers below. Every received frame updates the LQI of the neighbor whose network address matches the MAC source address.
-- There is no broadcast transaction table until milestone 21. A repeated secured frame from the parent is rejected by the incoming frame counter check.
+- `nwk/btt.c` holds the broadcast transaction table (R22 3.6.5) of every node that is not sleepy: the source address and the sequence number of each broadcast and multicast frame for nwkNetworkBroadcastDeliveryTime (9 s). A frame with a record is dropped, such as a repetition of the parent with a new frame counter. `CONFIG_ZZB_NWK_BTT_COUNT` is 8, or 32 with `CONFIG_ZZB_ROUTER_CAPABLE`. A router drops a new broadcast while its table is full. An end device relays nothing and replaces its earliest record.
 - `zzb_nlde_data_conf()` and `zzb_nlde_data_ind()` are defined by APS. Tests that turn APS off define them.
 
 ### Command frames
@@ -377,6 +377,17 @@ While the node has a parent and no NLME procedure runs, NO_ACK in MCPS-DATA.conf
 - `zzb_nlme_remove_child_req(node, ext_addr, rejoin)` is NLME-LEAVE.request for a child: it sends a leave command with request. `zzb_nlme_child_leave_ind(node, short_addr, ext_addr, rejoin)` follows when the child announces its leave, or after 10 s, longer than macTransactionPersistenceTime, when it does not. An unauthenticated child is removed at once without a command, since it cannot decrypt one (R22 3.6.1.10.2).
 - A router announces its own leave as a MAC broadcast without ACK and does not ask its children to leave; they lose the ACKs of the router and rejoin. A router obeys a leave request that any neighbor sends to its address (R22 3.6.1.10.3.1). When the parent leaves, its entry is removed and the router stays on the network.
 - Leave without rejoin and NLME-RESET stop the parent side.
+
+### Broadcast
+
+`nwk/router/bcast.c` implements R22 3.6.5 for a started router.
+
+- A new broadcast with a radius above 1 is delivered at once and relayed as a MAC broadcast after a random delay below nwkcMaxBroadcastJitter (64 ms), with the radius decremented and without the end device initiator bit. Source and sequence number stay. The node secures each transmission with its own frame counter, so it stores the frame without security.
+- The transmission is repeated up to nwkMaxBroadcastRetries (2) times every nwkPassiveAckTimeout (500 ms) until every router neighbor with a link cost has relayed the frame. A broadcast of the node itself is sent at once and repeated in the same way; only the first transmission has a confirm.
+- A quarter of `CONFIG_ZZB_BUF_COUNT` can hold frames that wait for a transmission. Without a free entry the node delivers a broadcast and does not relay it.
+- A frame to 0xffff also goes to each sleepy child as an indirect unicast, except to the child that has sent it.
+- Multicast frames are delivered and not relayed, since NWK has no nwkGroupIDTable. Frames to 0xfffb are dropped.
+- A frame of an end device child whose MAC source is another device removes the child, since that device is its new parent (R22 3.6.2.3). A broadcast with a record does not count, because it can be the relay of the node's own transmission.
 
 ### Link status
 

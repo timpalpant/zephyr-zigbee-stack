@@ -5,6 +5,7 @@
 
 #include "common/node.h"
 #include "fakes.h"
+#include "mesh.h"
 #include "nwk/frame.h"
 #include "nwk/nwk.h"
 #include "nwk/router/router.h"
@@ -28,12 +29,6 @@ struct entry {
 static struct zzb_node *router;
 static struct zzb_node *sender;
 
-static void play(uint64_t eui64, uint16_t short_addr)
-{
-	sender->eui64 = eui64;
-	sender->nwk.nib.short_addr = short_addr;
-}
-
 static void receive_link_status(uint8_t flags, const struct entry *entries, uint8_t count)
 {
 	uint8_t list[ZZB_BUF_SIZE];
@@ -55,8 +50,6 @@ static void receive_link_status(uint8_t flags, const struct entry *entries, uint
 		list[3 * i + 2] = entries[i].in_cost | entries[i].out_cost << 4;
 	}
 
-	/* Saves the next watermark of the frame counter */
-	run_stack();
 	receive_cmd(router, sender, &hdr, &cmd);
 }
 
@@ -65,7 +58,7 @@ static void hear(uint64_t eui64, uint16_t short_addr, uint8_t cost)
 {
 	const struct entry entry = {.addr = CHILD_SHORT, .in_cost = cost};
 
-	play(eui64, short_addr);
+	play_neighbor(sender, eui64, short_addr);
 	receive_link_status(BOTH_FRAMES, &entry, cost ? 1 : 0);
 }
 
@@ -77,7 +70,7 @@ static uint8_t parse_link_status(int i, struct entry *entries, uint8_t *flags)
 	struct zzb_nwk_cmd cmd;
 	const uint8_t *list;
 
-	play(SENDER_EUI64, PARENT_SHORT);
+	play_neighbor(sender, SENDER_EUI64, PARENT_SHORT);
 	nb = zzb_nwk_neighbor_find_ext(sender, router->eui64);
 	zassert_not_null(nb);
 	parse_sent_cmd(i, sender, &hdr, &cmd);
@@ -253,7 +246,7 @@ ZTEST(zzb_nwk_link_status, test_router_child_expires)
 	const struct zzb_nwk_neighbor *nb;
 
 	start();
-	play(NEIGHBOR_EUI64, 0x4000);
+	play_neighbor(sender, NEIGHBOR_EUI64, 0x4000);
 	zzb_mlme_assoc_ind(router, NEIGHBOR_EUI64, ZZB_NWK_CAP_ROUTER | ZZB_NWK_CAP_RX_ON_IDLE);
 	nb = zzb_nwk_neighbor_find_ext(router, NEIGHBOR_EUI64);
 	zassert_not_null(nb);
@@ -316,7 +309,7 @@ ZTEST(zzb_nwk_link_status, test_ignored_link_status)
 	zassert_is_null(zzb_nwk_neighbor_find_ext(router, NEIGHBOR_EUI64), "not started");
 
 	start();
-	play(NEIGHBOR_EUI64, 0x4000);
+	play_neighbor(sender, NEIGHBOR_EUI64, 0x4000);
 	receive_cmd(router, sender, &relayed, &cmd);
 	zassert_is_null(zzb_nwk_neighbor_find_ext(router, NEIGHBOR_EUI64), "not from its source");
 }
@@ -360,7 +353,7 @@ static void before(void *fixture)
 
 static void after(void *fixture)
 {
-	play(SENDER_EUI64, PARENT_SHORT);
+	play_neighbor(sender, SENDER_EUI64, PARENT_SHORT);
 	zzb_nlme_reset_req(router);
 	router->router = false;
 	check_no_buffer_leak();

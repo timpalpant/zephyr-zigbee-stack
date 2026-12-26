@@ -29,6 +29,7 @@ if(CONFIG_ZZB_ROUTER_CAPABLE AND CONFIG_ZZB_MAC)
 endif()
 zephyr_library_sources_ifdef(CONFIG_ZZB_NWK
   nwk/addr_map.c
+  nwk/btt.c
   nwk/ed_timeout.c
   nwk/frame.c
   nwk/join.c
@@ -45,6 +46,7 @@ if(CONFIG_ZZB_ROUTER_CAPABLE AND CONFIG_ZZB_NWK)
   zephyr_library_sources(
     nwk/router/addr_alloc.c
     nwk/router/aging.c
+    nwk/router/bcast.c
     nwk/router/child.c
     nwk/router/child_rejoin.c
     nwk/router/link_status.c

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
 #include <errno.h>
+#include <string.h>
 #include <zephyr/kernel.h>
 
 #include "common/node.h"
@@ -33,6 +34,7 @@ void zzb_nwk_reset(struct zzb_node *node)
 	nwk->candidate = NULL;
 	nwk->key_pending = false;
 	nwk->parent_failures = 0;
+	memset(nwk->btt, 0, sizeof(nwk->btt));
 	zzb_nwk_delete(node);
 	/* Last, since the confirms of queued frames can send new ones */
 	if (IS_ENABLED(CONFIG_ZZB_ROUTER_CAPABLE) && nwk->started) {

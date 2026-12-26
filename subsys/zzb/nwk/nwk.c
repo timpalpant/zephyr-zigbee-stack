@@ -23,6 +23,10 @@ void zzb_nwk_init(struct zzb_node *node)
 	k_work_cancel_delayable(&node->nwk.permit_timer);
 	k_work_cancel_delayable(&node->nwk.aging);
 	k_work_cancel_delayable(&node->nwk.link_timer);
+	if (IS_ENABLED(CONFIG_ZZB_ROUTER_CAPABLE)) {
+		zzb_nwk_bcast_stop(node);
+	}
+
 	node->nwk = (struct zzb_nwk){0};
 	node->nwk.nib = (struct zzb_nib){
 		.pan_id = 0xffff,
@@ -84,11 +88,9 @@ int zzb_nwk_transmit(struct zzb_node *node, struct net_buf *buf, const struct zz
 	return zzb_mcps_data_req(node, buf);
 }
 
-int zzb_nwk_send(struct zzb_node *node, struct net_buf *buf, struct zzb_nwk_hdr *hdr,
-		 uint16_t mac_dst, bool ack)
+static void complete_hdr(const struct zzb_node *node, struct zzb_nwk_hdr *hdr)
 {
-	struct zzb_nib *nib = &node->nwk.nib;
-	int err;
+	const struct zzb_nib *nib = &node->nwk.nib;
 
 	hdr->src = nib->short_addr;
 	hdr->src_ext = node->eui64;
@@ -96,13 +98,34 @@ int zzb_nwk_send(struct zzb_node *node, struct net_buf *buf, struct zzb_nwk_hdr 
 	if (nib->parent_info != 0) {
 		hdr->flags |= ZZB_NWK_ED_INITIATOR;
 	}
+}
 
+int zzb_nwk_send(struct zzb_node *node, struct net_buf *buf, struct zzb_nwk_hdr *hdr,
+		 uint16_t mac_dst, bool ack)
+{
+	int err;
+
+	complete_hdr(node, hdr);
 	err = zzb_nwk_transmit(node, buf, hdr, mac_dst, ack);
 	if (err) {
 		return err;
 	}
 
-	nib->seq++;
+	node->nwk.nib.seq++;
+	return 0;
+}
+
+static int send_broadcast(struct zzb_node *node, struct net_buf *buf, struct zzb_nwk_hdr *hdr)
+{
+	int err;
+
+	complete_hdr(node, hdr);
+	err = zzb_nwk_bcast_send(node, buf, hdr);
+	if (err) {
+		return err;
+	}
+
+	node->nwk.nib.seq++;
 	return 0;
 }
 
@@ -164,6 +187,10 @@ int zzb_nlde_data_req(struct zzb_node *node, struct net_buf *buf, uint16_t dst_a
 		.radius = radius ? radius : ZZB_NWK_DEFAULT_RADIUS,
 	};
 
+	if (IS_ENABLED(CONFIG_ZZB_ROUTER_CAPABLE) && node->nwk.started && broadcast) {
+		return send_broadcast(node, buf, &hdr);
+	}
+
 	/* A broadcast from an end device is a MAC unicast to the parent without ACK (R22 3.6.5) */
 	return zzb_nwk_send(node, buf, &hdr, next_hop->short_addr, !broadcast);
 }
@@ -196,7 +223,7 @@ static bool for_node(const struct zzb_node *node, const struct zzb_nwk_hdr *hdr)
 {
 	const struct zzb_nib *nib = &node->nwk.nib;
 
-	if (hdr->src == nib->short_addr) {
+	if (hdr->src == nib->short_addr && !node->nwk.started) {
 		return false;
 	}
 
@@ -220,8 +247,8 @@ static bool from_candidate(const struct zzb_node *node, const struct zzb_frame_m
 	       meta->src.short_addr == nb->short_addr;
 }
 
-static bool is_cmd(const struct net_buf *buf, const struct zzb_nwk_hdr *hdr, int hdr_len,
-		   enum zzb_nwk_cmd_id id)
+bool zzb_nwk_is_cmd(const struct net_buf *buf, const struct zzb_nwk_hdr *hdr, int hdr_len,
+		    enum zzb_nwk_cmd_id id)
 {
 	return hdr->type == ZZB_NWK_FRAME_CMD && buf->len > hdr_len && buf->data[hdr_len] == id;
 }
@@ -235,7 +262,7 @@ static bool unsecured_allowed(const struct zzb_node *node, const struct net_buf 
 {
 	const struct zzb_nwk *nwk = &node->nwk;
 
-	if (node->router && is_cmd(buf, hdr, hdr_len, ZZB_NWK_CMD_REJOIN_REQ)) {
+	if (node->router && zzb_nwk_is_cmd(buf, hdr, hdr_len, ZZB_NWK_CMD_REJOIN_REQ)) {
 		return true;
 	}
 
@@ -252,8 +279,8 @@ static bool drop_stranger(struct zzb_node *node, struct net_buf *buf,
 {
 	const struct zzb_mac_addr *src = &zzb_frame_meta(buf)->src;
 
-	if (!node->nwk.stranger.in_use || is_cmd(buf, hdr, hdr_len, ZZB_NWK_CMD_REJOIN_REQ) ||
-	    is_cmd(buf, hdr, hdr_len, ZZB_NWK_CMD_LINK_STATUS)) {
+	if (!node->nwk.stranger.in_use || zzb_nwk_is_cmd(buf, hdr, hdr_len, ZZB_NWK_CMD_REJOIN_REQ) ||
+	    zzb_nwk_is_cmd(buf, hdr, hdr_len, ZZB_NWK_CMD_LINK_STATUS)) {
 		return false;
 	}
 
@@ -366,6 +393,18 @@ static void rx_cmd(struct zzb_node *node, struct net_buf *buf, const struct zzb_
 	}
 }
 
+/* Returns false for a frame that has been processed before or that only concerns other devices */
+static bool accept(struct zzb_node *node, struct net_buf *buf, const struct zzb_nwk_hdr *hdr,
+		   int hdr_len)
+{
+	if (IS_ENABLED(CONFIG_ZZB_ROUTER_CAPABLE) && node->nwk.started) {
+		return zzb_nwk_router_rx(node, buf, hdr, hdr_len);
+	}
+
+	return node->sleepy || !zzb_nwk_is_group(hdr) ||
+	       zzb_nwk_btt_add(node, hdr->src, hdr->seq) == 0;
+}
+
 void zzb_mcps_data_ind(struct zzb_node *node, struct net_buf *buf)
 {
 	struct zzb_nwk_hdr hdr;
@@ -376,8 +415,7 @@ void zzb_mcps_data_ind(struct zzb_node *node, struct net_buf *buf)
 	}
 
 	hdr_len = rx_frame(node, buf, &hdr);
-
-	if (hdr_len < 0 || zzb_nwk_addr_conflict(node, &hdr)) {
+	if (hdr_len < 0 || !accept(node, buf, &hdr, hdr_len) || zzb_nwk_addr_conflict(node, &hdr)) {
 		net_buf_unref(buf);
 		return;
 	}

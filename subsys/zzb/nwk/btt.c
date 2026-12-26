@@ -33,3 +33,12 @@ int zzb_nwk_btt_add(struct zzb_node *node, uint16_t src, uint8_t seq)
 	};
 	return 0;
 }
+
+void zzb_nwk_btt_remove(struct zzb_node *node, uint16_t src, uint8_t seq)
+{
+	ARRAY_FOR_EACH_PTR(node->nwk.btt, btr) {
+		if (btr->src == src && btr->seq == seq) {
+			btr->expires = 0;
+		}
+	}
+}

@@ -529,6 +529,9 @@ void zzb_nlme_leave_conf(struct zzb_node *node, uint8_t status);
  */
 void zzb_nlme_leave_ind(struct zzb_node *node, uint64_t ext_addr, bool rejoin);
 
+/* Defined by APS. Whether the node is a member of group (nwkGroupIDTable). */
+bool zzb_nlme_group_member(struct zzb_node *node, uint16_t group);
+
 /* Defined by APS. NLME-LEAVE.indication for a child, whose entry is removed. */
 void zzb_nlme_child_leave_ind(struct zzb_node *node, uint16_t short_addr, uint64_t ext_addr,
 			      bool rejoin);
@@ -601,6 +604,9 @@ bool zzb_nwk_is_cmd(const struct net_buf *buf, const struct zzb_nwk_hdr *hdr, in
  * table is full.
  */
 int zzb_nwk_btt_add(struct zzb_node *node, uint16_t src, uint8_t seq);
+
+/* Deletes the record of a broadcast, so that the node accepts another copy */
+void zzb_nwk_btt_remove(struct zzb_node *node, uint16_t src, uint8_t seq);
 
 /* Sends cmd as a command frame with hdr; see zzb_nwk_send(). Returns -ENOBUFS without a buffer. */
 int zzb_nwk_send_cmd(struct zzb_node *node, struct zzb_nwk_hdr *hdr, const struct zzb_nwk_cmd *cmd,

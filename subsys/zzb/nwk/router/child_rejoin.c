@@ -29,7 +29,8 @@ static int send_response(struct zzb_node *node, const struct zzb_nwk_hdr *req, u
 	return zzb_nwk_send_cmd(node, &hdr, &cmd, req->src, true);
 }
 
-void zzb_nwk_send_new_addr(struct zzb_node *node, const struct zzb_nwk_neighbor *child, uint16_t old)
+void zzb_nwk_send_new_addr(struct zzb_node *node, const struct zzb_nwk_neighbor *child,
+			   uint16_t old)
 {
 	const struct zzb_nwk_hdr hdr = {
 		.flags = ZZB_NWK_SECURITY,

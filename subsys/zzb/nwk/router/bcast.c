@@ -279,3 +279,54 @@ void zzb_nwk_bcast_relay(struct zzb_node *node, const struct net_buf *buf,
 		zzb_nwk_bcast_heard(node, &hdr, mac_src);
 	}
 }
+
+/* The control field of a relayed multicast frame. Returns false for a frame that ends here. */
+static bool next_mcast_ctrl(struct zzb_node *node, const struct zzb_nwk_hdr *hdr, uint8_t *ctrl)
+{
+	uint8_t max_radius = FIELD_GET(ZZB_NWK_MCAST_MAX_RADIUS, hdr->mcast_ctrl);
+	uint8_t radius = FIELD_GET(ZZB_NWK_MCAST_RADIUS, hdr->mcast_ctrl);
+
+	if (zzb_nlme_group_member(node, hdr->dst)) {
+		radius = max_radius;
+	} else if (FIELD_GET(ZZB_NWK_MCAST_MODE, hdr->mcast_ctrl) != ZZB_NWK_MCAST_MEMBER) {
+		/* The next hop would come from a route to the group, which the node does not keep */
+		return false;
+	} else if (radius == 0) {
+		zzb_nwk_btt_remove(node, hdr->src, hdr->seq);
+		return false;
+	} else if (radius < ZZB_NWK_MCAST_UNLIMITED && --radius == 0) {
+		return false;
+	}
+
+	*ctrl = FIELD_PREP(ZZB_NWK_MCAST_MODE, ZZB_NWK_MCAST_MEMBER) |
+		FIELD_PREP(ZZB_NWK_MCAST_RADIUS, radius) |
+		FIELD_PREP(ZZB_NWK_MCAST_MAX_RADIUS, max_radius);
+	return true;
+}
+
+void zzb_nwk_multicast_relay(struct zzb_node *node, const struct net_buf *buf,
+			     const struct zzb_nwk_hdr *received, size_t hdr_len)
+{
+	struct zzb_nwk_hdr hdr = *received;
+	struct zzb_nwk_rebroadcast *entry;
+	struct net_buf *frame;
+
+	if (hdr.radius <= 1 || !next_mcast_ctrl(node, received, &hdr.mcast_ctrl)) {
+		return;
+	}
+
+	hdr.radius--;
+	hdr.flags &= ~ZZB_NWK_ED_INITIATOR;
+	frame = zzb_nwk_store(&hdr, buf->data + hdr_len, buf->len - hdr_len);
+	if (frame == NULL) {
+		return;
+	}
+
+	entry = zzb_nwk_rebroadcast_add(node, frame, sys_rand32_get() % JITTER_MS);
+	if (entry != NULL) {
+		entry->src = hdr.src;
+		entry->seq = hdr.seq;
+		entry->left = RETRIES;
+		entry->interval_ms = PASSIVE_ACK_MS;
+	}
+}

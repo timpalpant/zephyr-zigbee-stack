@@ -33,6 +33,7 @@ DEFINE_FAKE_VALUE_FUNC(int, zzb_mlme_set_channel, struct zzb_node *, uint8_t);
 DEFINE_FAKE_VOID_FUNC(zzb_nlme_leave_conf, struct zzb_node *, uint8_t);
 DEFINE_FAKE_VOID_FUNC(zzb_nlme_leave_ind, struct zzb_node *, uint64_t, bool);
 DEFINE_FAKE_VOID_FUNC(zzb_nlme_child_leave_ind, struct zzb_node *, uint16_t, uint64_t, bool);
+DEFINE_FAKE_VALUE_FUNC(bool, zzb_nlme_group_member, struct zzb_node *, uint16_t);
 DEFINE_FAKE_VALUE_FUNC(int, zzb_mlme_start_req, struct zzb_node *);
 DEFINE_FAKE_VOID_FUNC(zzb_mlme_set_assoc_permit, struct zzb_node *, bool);
 DEFINE_FAKE_VOID_FUNC(zzb_mlme_set_beacon_payload, struct zzb_node *, const uint8_t *, size_t);
@@ -125,6 +126,7 @@ void reset_fakes(void)
 	RESET_FAKE(zzb_nlme_leave_conf);
 	RESET_FAKE(zzb_nlme_leave_ind);
 	RESET_FAKE(zzb_nlme_child_leave_ind);
+	RESET_FAKE(zzb_nlme_group_member);
 	RESET_FAKE(zzb_mlme_start_req);
 	RESET_FAKE(zzb_mlme_set_assoc_permit);
 	RESET_FAKE(zzb_mlme_set_beacon_payload);

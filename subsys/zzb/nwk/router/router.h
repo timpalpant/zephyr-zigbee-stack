@@ -134,6 +134,10 @@ int zzb_nwk_bcast_send_later(struct zzb_node *node, const struct zzb_nwk_hdr *hd
 void zzb_nwk_bcast_relay(struct zzb_node *node, const struct net_buf *buf,
 			 const struct zzb_nwk_hdr *received, size_t hdr_len, uint16_t mac_src);
 
+/* Relays a multicast frame that the node has received for the first time (R22 3.6.6.3) */
+void zzb_nwk_multicast_relay(struct zzb_node *node, const struct net_buf *buf,
+			     const struct zzb_nwk_hdr *received, size_t hdr_len);
+
 /* The neighbor mac_src has relayed the broadcast hdr, a passive acknowledgement */
 void zzb_nwk_bcast_heard(struct zzb_node *node, const struct zzb_nwk_hdr *hdr, uint16_t mac_src);
 

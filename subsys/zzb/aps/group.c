@@ -91,6 +91,17 @@ void zzb_apsme_remove_all_groups(struct zzb_node *node, uint8_t ep)
 	}
 }
 
+bool zzb_nlme_group_member(struct zzb_node *node, uint16_t group)
+{
+	ARRAY_FOR_EACH_PTR(node->aps.aib.groups, entry) {
+		if (entry->in_use && entry->group == group) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
 bool zzb_aps_group_member(struct zzb_node *node, uint16_t group, uint8_t ep)
 {
 	return find(node, group, ep) != NULL;

@@ -18,6 +18,10 @@
 #define ORIGIN         0x7000
 #define ALL_DEVICES    0xffff
 #define RX_ON_IDLE     0xfffd
+#define GROUP          0x0002
+
+#define NON_MEMBER ZZB_NWK_MCAST_NON_MEMBER
+#define MEMBER     ZZB_NWK_MCAST_MEMBER
 
 /* nwkcMaxBroadcastJitter and nwkPassiveAckTimeout */
 #define JITTER_MS  64
@@ -266,15 +270,108 @@ ZTEST(zzb_nwk_bcast, test_relayed_broadcast_of_a_router_child)
 	zassert_not_null(zzb_nwk_neighbor_find_short(router, child));
 }
 
-ZTEST(zzb_nwk_bcast, test_multicast_is_not_relayed)
+static uint8_t mcast_ctrl(uint8_t mode, uint8_t radius, uint8_t max_radius)
 {
-	struct zzb_nwk_hdr hdr = broadcast(0x0002, 7);
+	return FIELD_PREP(ZZB_NWK_MCAST_MODE, mode) | FIELD_PREP(ZZB_NWK_MCAST_RADIUS, radius) |
+	       FIELD_PREP(ZZB_NWK_MCAST_MAX_RADIUS, max_radius);
+}
+
+static struct zzb_nwk_hdr multicast(uint8_t seq, uint8_t ctrl)
+{
+	struct zzb_nwk_hdr hdr = broadcast(GROUP, seq);
 
 	hdr.flags |= ZZB_NWK_MULTICAST;
-	receive_from(ROUTER_A_EUI64, ROUTER_A, &hdr);
+	hdr.mcast_ctrl = ctrl;
+	return hdr;
+}
+
+/* Checks that the router relays hdr with the control field ctrl, or not at all if ctrl is 0 */
+static void check_multicast(const struct zzb_nwk_hdr *hdr, uint8_t ctrl)
+{
+	uint8_t data[ZZB_BUF_SIZE];
+	struct zzb_nwk_hdr relayed;
+
+	zzb_nlde_data_ind_fake.call_count = 0;
+	zzb_mcps_data_req_fake.call_count = 0;
+	receive_from(ROUTER_A_EUI64, ROUTER_A, hdr);
 	zassert_equal(zzb_nlde_data_ind_fake.call_count, 1);
 	k_msleep(JITTER_MS);
+	if (ctrl == 0) {
+		zassert_equal(zzb_mcps_data_req_fake.call_count, 0);
+		return;
+	}
+
+	zassert_equal(zzb_mcps_data_req_fake.call_count, 1);
+	check_relay(0, hdr, 0xffff);
+
+	/* nwkMaxBroadcastRetries transmissions, without a passive acknowledgement */
+	receive_from(SENDER_EUI64, PARENT_SHORT, hdr);
+	receive_from(ROUTER_B_EUI64, ROUTER_B, hdr);
+	k_msleep(4 * TIMEOUT_MS);
+	zassert_equal(zzb_mcps_data_req_fake.call_count, 2);
+	parse_sent_data(1, sender, &relayed, data);
+	zassert_equal(relayed.mcast_ctrl, ctrl);
+}
+
+/* R22 3.6.6.3 and 3.6.6.4: a member relays in member mode and restores NonmemberRadius */
+ZTEST(zzb_nwk_bcast, test_multicast_of_a_member)
+{
+	struct zzb_nwk_hdr hdr = multicast(7, mcast_ctrl(MEMBER, 0, 3));
+
+	zzb_nlme_group_member_fake.return_val = true;
+	check_multicast(&hdr, mcast_ctrl(MEMBER, 3, 3));
+	zassert_equal(zzb_nlme_group_member_fake.arg1_val, GROUP);
+
+	hdr = multicast(8, mcast_ctrl(NON_MEMBER, 1, 2));
+	check_multicast(&hdr, mcast_ctrl(MEMBER, 2, 2));
+}
+
+/* NonmemberRadius counts the hops through other routers, and 7 has no limit */
+ZTEST(zzb_nwk_bcast, test_multicast_of_another_group)
+{
+	struct zzb_nwk_hdr hdr = multicast(9, mcast_ctrl(MEMBER, 2, 3));
+
+	check_multicast(&hdr, mcast_ctrl(MEMBER, 1, 3));
+	hdr = multicast(10, mcast_ctrl(MEMBER, 7, 7));
+	check_multicast(&hdr, mcast_ctrl(MEMBER, 7, 7));
+	hdr = multicast(11, mcast_ctrl(MEMBER, 1, 3));
+	check_multicast(&hdr, 0);
+
+	/* A frame whose NonmemberRadius is 0 leaves no record */
+	hdr = multicast(12, mcast_ctrl(MEMBER, 0, 3));
+	check_multicast(&hdr, 0);
+	hdr.mcast_ctrl = mcast_ctrl(MEMBER, 3, 3);
+	check_multicast(&hdr, mcast_ctrl(MEMBER, 2, 3));
+
+	/* The record of the frame before it is still there */
+	hdr.seq = 11;
+	receive_from(ROUTER_A_EUI64, ROUTER_A, &hdr);
+	zassert_equal(zzb_nlde_data_ind_fake.call_count, 1);
+
+	/* The router has no route to a member */
+	hdr = multicast(13, mcast_ctrl(NON_MEMBER, 3, 3));
+	check_multicast(&hdr, 0);
+}
+
+/* R22 3.6.6: only data frames are multicast */
+ZTEST(zzb_nwk_bcast, test_multicast_command)
+{
+	static const uint8_t leave[] = {ZZB_NWK_CMD_LEAVE, 0x00};
+	struct zzb_nwk_hdr hdr = multicast(15, mcast_ctrl(MEMBER, 7, 7));
+
+	hdr.type = ZZB_NWK_FRAME_CMD;
+	play_neighbor(sender, ROUTER_A_EUI64, ROUTER_A);
+	receive_frame(router, sender, &hdr, leave, sizeof(leave));
+	k_msleep(JITTER_MS);
 	zassert_equal(zzb_mcps_data_req_fake.call_count, 0);
+}
+
+ZTEST(zzb_nwk_bcast, test_multicast_radius_ends)
+{
+	struct zzb_nwk_hdr hdr = multicast(14, mcast_ctrl(MEMBER, 7, 7));
+
+	hdr.radius = 1;
+	check_multicast(&hdr, 0);
 }
 
 ZTEST(zzb_nwk_bcast, test_other_broadcast_addresses)

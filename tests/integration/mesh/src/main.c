@@ -86,6 +86,11 @@ void zzb_nlme_leave_ind(struct zzb_node *node, uint64_t ext_addr, bool rejoin)
 {
 }
 
+bool zzb_nlme_group_member(struct zzb_node *node, uint16_t group)
+{
+	return false;
+}
+
 void zzb_nlme_child_leave_ind(struct zzb_node *node, uint16_t short_addr, uint64_t ext_addr,
 			      bool rejoin)
 {

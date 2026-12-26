@@ -74,8 +74,9 @@ static bool rx_broadcast(struct zzb_node *node, const struct net_buf *buf,
 	}
 
 	remove_moved_child(node, hdr, mac_src);
-	/* The node has no route to a multicast group, so it does not relay to one */
-	if (hdr->radius > 1 && !(hdr->flags & ZZB_NWK_MULTICAST)) {
+	if (hdr->flags & ZZB_NWK_MULTICAST) {
+		zzb_nwk_multicast_relay(node, buf, hdr, hdr_len);
+	} else if (hdr->radius > 1) {
 		zzb_nwk_bcast_relay(node, buf, hdr, hdr_len, mac_src);
 	}
 

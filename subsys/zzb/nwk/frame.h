@@ -31,6 +31,18 @@ enum zzb_nwk_frame_type {
 #define ZZB_NWK_SRC_IEEE       BIT(12)
 #define ZZB_NWK_ED_INITIATOR   BIT(13)
 
+/* Multicast control field (R22 3.3.1.8): mode, NonmemberRadius and MaxNonmemberRadius */
+#define ZZB_NWK_MCAST_MODE       GENMASK(1, 0)
+#define ZZB_NWK_MCAST_RADIUS     GENMASK(4, 2)
+#define ZZB_NWK_MCAST_MAX_RADIUS GENMASK(7, 5)
+
+/* Values of ZZB_NWK_MCAST_MODE */
+#define ZZB_NWK_MCAST_NON_MEMBER 0
+#define ZZB_NWK_MCAST_MEMBER     1
+
+/* NonmemberRadius without a limit */
+#define ZZB_NWK_MCAST_UNLIMITED 7
+
 struct zzb_nwk_hdr {
 	enum zzb_nwk_frame_type type;
 	uint16_t flags;

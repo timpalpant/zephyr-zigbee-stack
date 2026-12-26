@@ -43,20 +43,34 @@ static const uint8_t asdu[] = {0x01, 0x42, 0x02};
 
 struct parent_log parent_log;
 
+/* A device of the trust center with its link key; the child is the first one */
+struct device_entry {
+	uint64_t eui64;
+	uint16_t addr;
+	const uint8_t *link_key;
+};
+
+static struct device_entry devices[4];
+static struct device_entry *const child = &devices[0];
+
+/* The last broadcasts: source in the upper bits and sequence number */
+static uint32_t broadcasts[8];
+static int broadcast_next;
+
 static struct {
 	uint16_t short_addr;
 	uint64_t eui64;
-	uint16_t child_addr;
-	uint64_t child_eui64;
+	/* The device whose frame the parent handles, or to which the test sends */
+	struct device_entry *peer;
+	struct device_entry *selected;
 	uint8_t parent_info;
 	bool assoc_pending;
 	uint8_t dsn;
 	uint8_t nwk_seq;
+	uint8_t route_req_id;
 	uint32_t fc;
 	uint8_t aps_counter;
 	uint32_t aps_fc;
-	/* The trust center link key of the child */
-	const uint8_t *link_key;
 	int withheld_acks;
 	/* Stack compliance revision of Node_Desc_rsp */
 	uint8_t stack_revision;
@@ -131,8 +145,8 @@ static void transmit(struct zzb_mac_hdr *hdr, const uint8_t *payload, size_t len
 
 static bool for_child(const struct zzb_mac_addr *dst)
 {
-	return (dst->mode == ZZB_MAC_ADDR_SHORT && dst->short_addr == parent.child_addr) ||
-	       (dst->mode == ZZB_MAC_ADDR_EXT && dst->ext_addr == parent.child_eui64);
+	return (dst->mode == ZZB_MAC_ADDR_SHORT && dst->short_addr == child->addr) ||
+	       (dst->mode == ZZB_MAC_ADDR_EXT && dst->ext_addr == child->eui64);
 }
 
 static void send_mac(struct zzb_mac_hdr *hdr, const uint8_t *payload, size_t len)
@@ -207,26 +221,26 @@ static void send_assoc_rsp(void)
 	struct zzb_mac_hdr hdr = {
 		.type = ZZB_MAC_FRAME_CMD,
 		.flags = ZZB_FRAME_ACK_REQ,
-		.dst = ext_addr(parent.child_eui64),
+		.dst = ext_addr(child->eui64),
 		.src = ext_addr(parent.eui64),
 	};
 	const struct zzb_mac_cmd cmd = {
 		.id = ZZB_MAC_CMD_ASSOC_RSP,
-		.assoc_rsp = {.short_addr = parent.child_addr},
+		.assoc_rsp = {.short_addr = child->addr},
 	};
 	uint8_t payload[8];
 
 	send_mac(&hdr, payload, zzb_mac_cmd_write(&cmd, payload));
 }
 
-/* Sends payload to dst through the child with radius 1, secured when flags has ZZB_NWK_SECURITY */
+/* Sends payload to dst through the child, secured when flags has ZZB_NWK_SECURITY */
 static void send_nwk(enum zzb_nwk_frame_type type, uint16_t flags, uint16_t dst,
 		     const uint8_t *payload, size_t payload_len)
 {
 	struct zzb_mac_hdr mac = {
 		.type = ZZB_MAC_FRAME_DATA,
 		.flags = ZZB_FRAME_ACK_REQ,
-		.dst = short_addr(parent.child_addr),
+		.dst = short_addr(child->addr),
 		.src = short_addr(parent.short_addr),
 	};
 	const struct zzb_nwk_hdr hdr = {
@@ -234,9 +248,9 @@ static void send_nwk(enum zzb_nwk_frame_type type, uint16_t flags, uint16_t dst,
 		.flags = flags,
 		.dst = dst,
 		.src = parent.short_addr,
-		.radius = 1,
+		.radius = dst == child->addr ? 1 : ZZB_NWK_DEFAULT_RADIUS,
 		.seq = parent.nwk_seq++,
-		.dst_ext = parent.child_eui64,
+		.dst_ext = child->eui64,
 		.src_ext = parent.eui64,
 	};
 	const struct zzb_sec_aux_hdr aux = {
@@ -273,7 +287,7 @@ static void send_nwk_cmd(const struct zzb_nwk_cmd *cmd, bool secure)
 
 	send_nwk(ZZB_NWK_FRAME_CMD,
 		 ZZB_NWK_SRC_IEEE | ZZB_NWK_DST_IEEE | (secure ? ZZB_NWK_SECURITY : 0),
-		 parent.child_addr, payload, zzb_nwk_cmd_write(cmd, payload));
+		 child->addr, payload, zzb_nwk_cmd_write(cmd, payload));
 }
 
 /* The key of key_id derived from link_key (R22 4.5.3) */
@@ -344,13 +358,98 @@ static void send_aps_cmd(const struct zzb_aps_cmd *cmd, const uint8_t *link_key,
 			   key_id));
 }
 
+static struct device_entry *find_device(uint64_t eui64)
+{
+	ARRAY_FOR_EACH_PTR(devices, device) {
+		if (device->eui64 == eui64) {
+			return device;
+		}
+	}
+
+	return NULL;
+}
+
+static struct device_entry *find_device_addr(uint16_t addr)
+{
+	ARRAY_FOR_EACH_PTR(devices, device) {
+		if (device->eui64 != 0 && device->addr == addr) {
+			return device;
+		}
+	}
+
+	return child;
+}
+
+static struct zzb_aps_cmd nwk_key_cmd(const uint8_t *key, uint8_t seq, uint64_t dst)
+{
+	struct zzb_aps_cmd cmd = {
+		.id = ZZB_APS_CMD_TRANSPORT_KEY,
+		.transport_key.type = ZZB_APS_KEY_NWK,
+		.transport_key.seq = seq,
+		.transport_key.dst = dst,
+		.transport_key.src = parent.eui64,
+	};
+
+	memcpy(cmd.transport_key.key, key, ZZB_SEC_KEY_LEN);
+	return cmd;
+}
+
+/* R22 4.6.3.7.1: the network key for device in a Tunnel command to the router that has reported it */
+static void tunnel_network_key(const struct device_entry *device)
+{
+	const struct zzb_aps_cmd key = nwk_key_cmd(nwk_key, 0, device->eui64);
+	const struct zzb_aps_hdr hdr = {
+		.type = ZZB_APS_FRAME_CMD,
+		.counter = parent.aps_counter++,
+	};
+	uint8_t cmd_bytes[ZZB_BUF_SIZE];
+	uint8_t frame[ZZB_BUF_SIZE];
+	const struct zzb_aps_cmd tunnel = {
+		.id = ZZB_APS_CMD_TUNNEL,
+		.tunnel.dst = device->eui64,
+		.tunnel.frame = frame,
+		.tunnel.len = write_aps(frame, hdr, cmd_bytes, zzb_aps_cmd_write(&key, cmd_bytes),
+					device->link_key, ZZB_SEC_KEY_TRANSPORT),
+	};
+
+	send_aps_cmd(&tunnel, NULL, ZZB_SEC_KEY_DATA, parent.peer->addr, true);
+}
+
+/* A joined device has the default link key; a device that rejoins keeps its key */
+static void rx_update_device(const struct zzb_aps_cmd *cmd)
+{
+	struct device_entry *device = find_device(cmd->update_device.ext_addr);
+	enum zzb_aps_device_status status = cmd->update_device.status;
+
+	parent_log.update_devices++;
+	parent_log.update_device = *cmd;
+	if (status == ZZB_APS_DEVICE_LEFT) {
+		return;
+	}
+
+	if (device == NULL) {
+		device = find_device(0);
+		zassert_not_null(device);
+	}
+
+	device->eui64 = cmd->update_device.ext_addr;
+	device->addr = cmd->update_device.short_addr;
+	if (status == ZZB_APS_DEVICE_UNSECURED_JOIN) {
+		device->link_key = zzb_aps_default_tc_link_key;
+	}
+
+	if (status != ZZB_APS_DEVICE_SECURED_REJOIN) {
+		tunnel_network_key(device);
+	}
+}
+
 /* BDB 10.2.5: key B after Request Key, then Confirm Key after Verify Key */
 static void reply_aps_cmd(const struct zzb_aps_cmd *cmd)
 {
 	struct zzb_aps_cmd rsp = {
 		.id = ZZB_APS_CMD_TRANSPORT_KEY,
 		.transport_key.type = ZZB_APS_KEY_TC_LINK,
-		.transport_key.dst = parent.child_eui64,
+		.transport_key.dst = parent.peer->eui64,
 		.transport_key.src = parent.eui64,
 	};
 	uint8_t hash[ZZB_SEC_KEY_LEN];
@@ -358,18 +457,21 @@ static void reply_aps_cmd(const struct zzb_aps_cmd *cmd)
 	switch (cmd->id) {
 	case ZZB_APS_CMD_REQUEST_KEY:
 		memcpy(rsp.transport_key.key, tc_link_key_b, ZZB_SEC_KEY_LEN);
-		send_aps_cmd(&rsp, parent.link_key, ZZB_SEC_KEY_LOAD, parent.child_addr, true);
-		parent.link_key = tc_link_key_b;
+		send_aps_cmd(&rsp, parent.peer->link_key, ZZB_SEC_KEY_LOAD, parent.peer->addr, true);
+		parent.peer->link_key = tc_link_key_b;
+		break;
+	case ZZB_APS_CMD_UPDATE_DEVICE:
+		rx_update_device(cmd);
 		break;
 	case ZZB_APS_CMD_VERIFY_KEY:
-		zassert_ok(zzb_sec_hmac(parent.link_key, 0x03, hash));
+		zassert_ok(zzb_sec_hmac(parent.peer->link_key, 0x03, hash));
 		zassert_mem_equal(cmd->verify_key.hash, hash, ZZB_SEC_KEY_LEN);
 		rsp = (struct zzb_aps_cmd){
 			.id = ZZB_APS_CMD_CONFIRM_KEY,
 			.confirm_key.type = ZZB_APS_KEY_TC_LINK,
 			.confirm_key.dst = cmd->verify_key.src,
 		};
-		send_aps_cmd(&rsp, parent.link_key, ZZB_SEC_KEY_DATA, parent.child_addr, true);
+		send_aps_cmd(&rsp, parent.peer->link_key, ZZB_SEC_KEY_DATA, parent.peer->addr, true);
 		break;
 	default:
 		break;
@@ -386,7 +488,7 @@ static void send_zdo(uint16_t cluster, const uint8_t *asdu, size_t len)
 	};
 	uint8_t payload[ZZB_BUF_SIZE];
 
-	send_nwk(ZZB_NWK_FRAME_DATA, ZZB_NWK_SECURITY, parent.child_addr, payload,
+	send_nwk(ZZB_NWK_FRAME_DATA, ZZB_NWK_SECURITY, parent.peer->addr, payload,
 		 write_aps(payload, hdr, asdu, len, NULL, ZZB_SEC_KEY_DATA));
 }
 
@@ -440,7 +542,7 @@ static void send_zcl(uint8_t dst_ep, uint16_t cluster, const uint8_t *asdu, size
 	};
 	uint8_t payload[ZZB_BUF_SIZE];
 
-	send_nwk(ZZB_NWK_FRAME_DATA, ZZB_NWK_SECURITY, parent.child_addr, payload,
+	send_nwk(ZZB_NWK_FRAME_DATA, ZZB_NWK_SECURITY, parent.peer->addr, payload,
 		 write_aps(payload, hdr, asdu, len, NULL, ZZB_SEC_KEY_DATA));
 }
 
@@ -462,12 +564,19 @@ static void reply_zcl(const struct zzb_aps_hdr *hdr, const uint8_t *zcl, size_t 
 /* Logs a ZDO frame of the child to the NWK destination dst and answers Node_Desc_req */
 static void rx_zdo(uint16_t cluster, const uint8_t *asdu, size_t len, uint16_t dst)
 {
+	struct device_entry *device;
+
 	zassert_true(len > 0);
 	parent_log.zdo_cluster = cluster;
 	parent_log.zdo_dst = dst;
 	switch (cluster) {
 	case DEVICE_ANNCE:
+		zassert_equal(len, 12);
 		parent_log.device_annces++;
+		device = find_device(sys_get_le64(asdu + 3));
+		if (device != NULL) {
+			device->addr = sys_get_le16(asdu + 1);
+		}
 		break;
 	case NODE_DESC_REQ:
 		parent_log.node_desc_reqs++;
@@ -509,8 +618,8 @@ static void send_aps_ack(const struct zzb_aps_hdr *data)
 	uint8_t payload[ZZB_BUF_SIZE];
 	bool secure = data->flags & ZZB_APS_SECURITY;
 
-	send_nwk(ZZB_NWK_FRAME_DATA, ZZB_NWK_SECURITY, parent.child_addr, payload,
-		 write_aps(payload, hdr, NULL, 0, secure ? parent.link_key : NULL,
+	send_nwk(ZZB_NWK_FRAME_DATA, ZZB_NWK_SECURITY, parent.peer->addr, payload,
+		 write_aps(payload, hdr, NULL, 0, secure ? parent.peer->link_key : NULL,
 			   ZZB_SEC_KEY_DATA));
 }
 
@@ -529,8 +638,8 @@ static void rx_aps(uint8_t *frame, size_t len, uint16_t dst)
 	zassert_true(hdr_len > 0);
 	if (hdr.flags & ZZB_APS_SECURITY) {
 		off += zzb_sec_aux_hdr_parse(frame + hdr_len, len - hdr_len, &aux);
-		src = aux.ext_nonce ? aux.src_addr : parent.child_eui64;
-		frame_key(parent.link_key, aux.key_id, key);
+		src = aux.ext_nonce ? aux.src_addr : parent.peer->eui64;
+		frame_key(parent.peer->link_key, aux.key_id, key);
 		zassert_ok(zzb_sec_key_get(key, &id));
 		zassert_ok(zzb_sec_frame_decrypt(id, src, frame, hdr_len, len));
 		len -= ZZB_SEC_MIC_LEN;
@@ -571,6 +680,61 @@ static void rx_aps(uint8_t *frame, size_t len, uint16_t dst)
 	}
 }
 
+/* A link of cost 1 in both directions to a child that is a router */
+static void send_link_status(void)
+{
+	uint8_t entry[ZZB_NWK_LINK_STATUS_ENTRY_LEN] = {0x00, 0x00, 0x11};
+	const struct zzb_nwk_cmd cmd = {
+		.id = ZZB_NWK_CMD_LINK_STATUS,
+		.link_status = {
+			.flags = ZZB_NWK_LINK_STATUS_FIRST_FRAME | ZZB_NWK_LINK_STATUS_LAST_FRAME,
+			.count = 1,
+			.entries = entry,
+		},
+	};
+	uint8_t payload[ZZB_BUF_SIZE];
+
+	sys_put_le16(child->addr, entry);
+	send_nwk(ZZB_NWK_FRAME_CMD, ZZB_NWK_SRC_IEEE | ZZB_NWK_SECURITY, 0xfffc, payload,
+		 zzb_nwk_cmd_write(&cmd, payload));
+}
+
+static void reply_route_req(const struct zzb_nwk_hdr *hdr, const struct zzb_nwk_cmd *req)
+{
+	const struct zzb_nwk_cmd rsp = {
+		.id = ZZB_NWK_CMD_ROUTE_REPLY,
+		.route_reply = {
+			.id = req->route_req.id,
+			.orig = hdr->src,
+			.resp = parent.short_addr,
+			.path_cost = 1,
+		},
+	};
+
+	if (req->route_req.dst == parent.short_addr) {
+		send_nwk_cmd(&rsp, true);
+	}
+}
+
+/* Whether the parent has the broadcast; it relays none, so routers repeat them */
+static bool is_repeated(const struct zzb_nwk_hdr *hdr)
+{
+	uint32_t id = BIT(31) | hdr->src << 8 | hdr->seq;
+
+	if (!zzb_nwk_is_broadcast(hdr->dst)) {
+		return false;
+	}
+
+	ARRAY_FOR_EACH(broadcasts, i) {
+		if (broadcasts[i] == id) {
+			return true;
+		}
+	}
+
+	broadcasts[broadcast_next++ % ARRAY_SIZE(broadcasts)] = id;
+	return false;
+}
+
 static void reply(const struct zzb_nwk_hdr *hdr, const struct zzb_nwk_cmd *cmd, bool secure)
 {
 	struct zzb_nwk_cmd rsp;
@@ -589,8 +753,8 @@ static void reply(const struct zzb_nwk_hdr *hdr, const struct zzb_nwk_cmd *cmd, 
 		 */
 		parent_log.rejoin_reqs++;
 		parent_log.rejoin_hdr = *hdr;
-		parent.child_addr = hdr->src;
-		parent.child_eui64 = hdr->src_ext;
+		child->addr = hdr->src;
+		child->eui64 = hdr->src_ext;
 		parent.child_sleepy = !(cmd->capability & ZZB_NWK_CAP_RX_ON_IDLE);
 		rsp = (struct zzb_nwk_cmd){
 			.id = ZZB_NWK_CMD_REJOIN_RSP,
@@ -603,6 +767,16 @@ static void reply(const struct zzb_nwk_hdr *hdr, const struct zzb_nwk_cmd *cmd, 
 		break;
 	case ZZB_NWK_CMD_LEAVE:
 		parent_log.leaves++;
+		break;
+	case ZZB_NWK_CMD_LINK_STATUS:
+		parent_log.link_statuses++;
+		send_link_status();
+		break;
+	case ZZB_NWK_CMD_ROUTE_REQ:
+		reply_route_req(hdr, cmd);
+		break;
+	case ZZB_NWK_CMD_ROUTE_REPLY:
+		parent_log.route_replies++;
 		break;
 	default:
 		break;
@@ -628,8 +802,14 @@ static void rx_nwk(uint8_t *frame, size_t len)
 		parent_log.nwk_key_seq = aux.key_seq;
 	}
 
+	if (is_repeated(&hdr)) {
+		return;
+	}
+
 	if (hdr.type == ZZB_NWK_FRAME_DATA) {
+		parent.peer = find_device_addr(hdr.src);
 		rx_aps(frame + off, len - off, hdr.dst);
+		parent.peer = parent.selected;
 		return;
 	}
 
@@ -657,6 +837,11 @@ static bool rx_cb(const uint8_t *data, size_t len)
 		return false;
 	}
 
+	/* A router answers a beacon request */
+	if (hdr.type == ZZB_MAC_FRAME_BEACON) {
+		return false;
+	}
+
 	zassert_true(zzb_mac_cmd_parse(frame + hdr_len, len - hdr_len, &cmd) > 0);
 	switch (cmd.id) {
 	case ZZB_MAC_CMD_BEACON_REQ:
@@ -664,7 +849,7 @@ static bool rx_cb(const uint8_t *data, size_t len)
 		send_beacon();
 		return false;
 	case ZZB_MAC_CMD_ASSOC_REQ:
-		parent.child_eui64 = hdr.src.ext_addr;
+		child->eui64 = hdr.src.ext_addr;
 		parent.child_sleepy = !(cmd.capability & ZZB_NWK_CAP_RX_ON_IDLE);
 		parent.assoc_pending = true;
 		return false;
@@ -704,10 +889,14 @@ void parent_start(uint16_t short_addr, uint64_t eui64, uint16_t child_addr, uint
 
 	parent.short_addr = short_addr;
 	parent.eui64 = eui64;
-	parent.child_addr = child_addr;
+	memset(devices, 0, sizeof(devices));
+	memset(broadcasts, 0, sizeof(broadcasts));
+	child->addr = child_addr;
+	child->link_key = zzb_aps_default_tc_link_key;
+	parent.selected = child;
+	parent.peer = child;
 	parent.parent_info = parent_info;
 	parent.assoc_pending = false;
-	parent.link_key = zzb_aps_default_tc_link_key;
 	parent.withheld_acks = 0;
 	parent.stack_revision = 22;
 	parent.key_after_join = false;
@@ -754,26 +943,12 @@ void parent_send_leave_request(bool rejoin)
 	zzb_call_sync(&call.work, leave_handler);
 }
 
-static struct zzb_aps_cmd nwk_key_cmd(const uint8_t *key, uint8_t seq)
-{
-	struct zzb_aps_cmd cmd = {
-		.id = ZZB_APS_CMD_TRANSPORT_KEY,
-		.transport_key.type = ZZB_APS_KEY_NWK,
-		.transport_key.seq = seq,
-		.transport_key.dst = parent.child_eui64,
-		.transport_key.src = parent.eui64,
-	};
-
-	memcpy(cmd.transport_key.key, key, ZZB_SEC_KEY_LEN);
-	return cmd;
-}
-
 /* R22 4.6.3.2.3: the network key under the key-transport key, without NWK security */
 static void send_network_key(void)
 {
-	const struct zzb_aps_cmd cmd = nwk_key_cmd(nwk_key, 0);
+	const struct zzb_aps_cmd cmd = nwk_key_cmd(nwk_key, 0, child->eui64);
 
-	send_aps_cmd(&cmd, parent.link_key, ZZB_SEC_KEY_TRANSPORT, parent.child_addr, false);
+	send_aps_cmd(&cmd, child->link_key, ZZB_SEC_KEY_TRANSPORT, child->addr, false);
 }
 
 static void transport_key_handler(struct k_work *work)
@@ -884,13 +1059,13 @@ void parent_send_zdo(uint16_t cluster, const uint8_t *asdu, size_t len)
 /* R22 4.6.3.4.1: a unicast key update, then a broadcast Switch Key with NWK security only */
 static void nwk_key_update_handler(struct k_work *work)
 {
-	const struct zzb_aps_cmd key = nwk_key_cmd(nwk_key_1, 1);
+	const struct zzb_aps_cmd key = nwk_key_cmd(nwk_key_1, 1, child->eui64);
 	const struct zzb_aps_cmd switch_key = {
 		.id = ZZB_APS_CMD_SWITCH_KEY,
 		.switch_key_seq = 1,
 	};
 
-	send_aps_cmd(&key, parent.link_key, ZZB_SEC_KEY_TRANSPORT, parent.child_addr, true);
+	send_aps_cmd(&key, child->link_key, ZZB_SEC_KEY_TRANSPORT, child->addr, true);
 	send_aps_cmd(&switch_key, NULL, ZZB_SEC_KEY_DATA, 0xfffd, true);
 }
 
@@ -903,7 +1078,33 @@ void parent_send_nwk_key_update(void)
 
 void parent_set_link_key(const uint8_t *key)
 {
-	parent.link_key = key;
+	child->link_key = key;
+}
+
+void parent_select(uint64_t eui64)
+{
+	parent.selected = eui64 == 0 ? child : find_device(eui64);
+	zassert_not_null(parent.selected);
+	parent.peer = parent.selected;
+}
+
+static void route_req_handler(struct k_work *work)
+{
+	const struct zzb_nwk_cmd cmd = {
+		.id = ZZB_NWK_CMD_ROUTE_REQ,
+		.route_req = {.id = parent.route_req_id++, .dst = parent.peer->addr},
+	};
+	uint8_t payload[ZZB_BUF_SIZE];
+
+	send_nwk(ZZB_NWK_FRAME_CMD, ZZB_NWK_SRC_IEEE | ZZB_NWK_SECURITY, 0xfffc, payload,
+		 zzb_nwk_cmd_write(&cmd, payload));
+}
+
+void parent_discover_route(void)
+{
+	struct k_work work;
+
+	zzb_call_sync(&work, route_req_handler);
 }
 
 void parent_set_stack_revision(uint8_t revision)
@@ -927,7 +1128,7 @@ static void mgmt_leave_handler(struct k_work *work)
 	struct mgmt_leave_call *call = CONTAINER_OF(work, struct mgmt_leave_call, work);
 	uint8_t req[10] = {0x45};
 
-	sys_put_le64(parent.child_eui64, req + 1);
+	sys_put_le64(parent.peer->eui64, req + 1);
 	req[9] = call->rejoin ? BIT(7) : 0;
 	send_zdo(MGMT_LEAVE_REQ, req, sizeof(req));
 }

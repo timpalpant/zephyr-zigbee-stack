@@ -14,6 +14,10 @@
 
 LOG_MODULE_REGISTER(fake_radio, LOG_LEVEL_DBG);
 
+/* Entries for sleepy children in the table of a radio */
+#define IDLE_COUNT 20
+#define FREE_IDLE  0xffff
+
 struct fake_radio {
 	struct net_if *iface;
 	fake_radio_rx_cb rx_cb;
@@ -24,6 +28,9 @@ struct fake_radio {
 	uint16_t channel;
 	bool rx_on_when_idle;
 	bool rx_off;
+	/* Zigbee address matching: data requests get frame pending unless their source is in idle */
+	bool auto_fpb;
+	uint16_t idle[IDLE_COUNT];
 };
 
 /* The receivers start on, since radio 0 of the scripted parent never calls start() */
@@ -64,6 +71,7 @@ void fake_radio_reset(void)
 		radio->pan_id = 0xffff;
 		radio->rx_on_when_idle = true;
 		radio->rx_off = false;
+		radio->auto_fpb = false;
 	}
 }
 
@@ -124,18 +132,72 @@ static int stop(const struct device *dev)
 	return 0;
 }
 
+static void clear_idle(struct fake_radio *radio)
+{
+	ARRAY_FOR_EACH_PTR(radio->idle, addr) {
+		*addr = FREE_IDLE;
+	}
+}
+
+static uint16_t *find_idle(struct fake_radio *radio, uint16_t short_addr)
+{
+	ARRAY_FOR_EACH_PTR(radio->idle, addr) {
+		if (*addr == short_addr) {
+			return addr;
+		}
+	}
+
+	return NULL;
+}
+
+static int set_idle(struct fake_radio *radio, uint16_t short_addr, bool idle)
+{
+	uint16_t *addr = find_idle(radio, short_addr);
+
+	if (!idle && addr != NULL) {
+		*addr = FREE_IDLE;
+	}
+
+	if (!idle || addr != NULL) {
+		return 0;
+	}
+
+	addr = find_idle(radio, FREE_IDLE);
+	if (addr == NULL) {
+		return -ENOMEM;
+	}
+
+	*addr = short_addr;
+	return 0;
+}
+
 /* As on esp32, RxOnWhenIdle takes effect at the next TX */
 static int configure(const struct device *dev, enum ieee802154_config_type type,
 		     const struct ieee802154_config *config)
 {
 	struct fake_radio *radio = dev->data;
 
-	if (type != IEEE802154_CONFIG_RX_ON_WHEN_IDLE) {
+	switch (type) {
+	case IEEE802154_CONFIG_RX_ON_WHEN_IDLE:
+		radio->rx_on_when_idle = config->rx_on_when_idle;
+		return 0;
+	case IEEE802154_CONFIG_AUTO_ACK_FPB:
+		if (config->auto_ack_fpb.mode != IEEE802154_FPB_ADDR_MATCH_ZIGBEE) {
+			return -ENOTSUP;
+		}
+
+		radio->auto_fpb = config->auto_ack_fpb.enabled;
+		return 0;
+	case IEEE802154_CONFIG_ACK_FPB:
+		if (config->ack_fpb.addr == NULL) {
+			clear_idle(radio);
+			return 0;
+		}
+
+		return set_idle(radio, sys_get_le16(config->ack_fpb.addr), config->ack_fpb.enabled);
+	default:
 		return -ENOTSUP;
 	}
-
-	radio->rx_on_when_idle = config->rx_on_when_idle;
-	return 0;
 }
 
 static int set_channel(const struct device *dev, uint16_t channel)
@@ -194,6 +256,20 @@ static bool accepts(const struct fake_radio *radio, const uint8_t *frame, size_t
 	return hdr.dst.ext_addr == radio->ext_addr;
 }
 
+/* The frame pending bit of the ACK for a frame that radio accepts */
+static bool ack_fpb(struct fake_radio *radio, const uint8_t *frame, size_t len)
+{
+	struct zzb_mac_hdr hdr;
+	int hdr_len = zzb_mac_hdr_parse(frame, len, &hdr);
+
+	if (!radio->auto_fpb || hdr.type != ZZB_MAC_FRAME_CMD || hdr_len >= len ||
+	    frame[hdr_len] != ZZB_MAC_CMD_DATA_REQ) {
+		return false;
+	}
+
+	return hdr.src.mode != ZZB_MAC_ADDR_SHORT || find_idle(radio, hdr.src.short_addr) == NULL;
+}
+
 static struct net_pkt *alloc_pkt(struct fake_radio *radio, const uint8_t *data, size_t len)
 {
 	struct net_pkt *pkt =
@@ -204,14 +280,18 @@ static struct net_pkt *alloc_pkt(struct fake_radio *radio, const uint8_t *data, 
 	return pkt;
 }
 
-static void deliver(struct fake_radio *radio, const uint8_t *frame, size_t len, int8_t dbm)
+static bool deliver(struct fake_radio *radio, const uint8_t *frame, size_t len, int8_t dbm)
 {
+	bool fpb = ack_fpb(radio, frame, len);
 	struct net_pkt *pkt = alloc_pkt(radio, frame, len);
 
 	net_pkt_set_ieee802154_rssi_dbm(pkt, dbm);
+	net_pkt_set_ieee802154_ack_fpb(pkt, fpb);
 	if (net_recv_data(radio->iface, pkt) < 0) {
 		net_pkt_unref(pkt);
 	}
+
+	return fpb;
 }
 
 static void send_ack(struct fake_radio *radio, uint8_t seq, bool pending)
@@ -225,7 +305,7 @@ static void send_ack(struct fake_radio *radio, uint8_t seq, bool pending)
 
 /*
  * Logs the frame for ci/check-frame-log.sh and passes it to the radios that receive it. Returns
- * whether one accepted it; pending is set when a callback asks for frame pending in the ACK.
+ * whether one accepted it; pending is set when a receiver asks for frame pending in the ACK.
  */
 static bool transmit(int from, const uint8_t *frame, size_t len, bool *pending)
 {
@@ -246,7 +326,7 @@ static bool transmit(int from, const uint8_t *frame, size_t len, bool *pending)
 			continue;
 		}
 
-		deliver(&radios[to], frame, len, rssi[from][to]);
+		*pending |= deliver(&radios[to], frame, len, rssi[from][to]);
 	}
 
 	return received;

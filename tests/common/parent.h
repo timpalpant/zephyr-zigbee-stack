@@ -29,6 +29,8 @@ struct parent_log {
 	int ed_timeout_reqs;
 	int rejoin_reqs;
 	int leaves;
+	int link_statuses;
+	int route_replies;
 	/* The last NWK command, and the header of the last rejoin request */
 	struct zzb_nwk_hdr hdr;
 	struct zzb_nwk_cmd cmd;
@@ -41,6 +43,9 @@ struct parent_log {
 	struct zzb_aps_hdr aps_hdr;
 	struct zzb_aps_cmd aps_cmd;
 	uint32_t aps_fc;
+	/* Update Device commands and the last one; a router with the default link key sends two */
+	int update_devices;
+	struct zzb_aps_cmd update_device;
 	/* ZDO frames, and the cluster and NWK destination of the last one */
 	int device_annces;
 	int node_desc_reqs;
@@ -74,6 +79,10 @@ extern struct parent_log parent_log;
  * Query as an identifying endpoint. For a child whose association or rejoin request has
  * RxOnWhenIdle 0 it queues the data frames to the child and sends the oldest one at each data
  * request, with frame pending in the ACK, and in the frame when more frames wait.
+ *
+ * The child can be a router. The parent answers its link status with a link of cost 1 and its route
+ * requests for the parent. After Update Device it sends the network key in a Tunnel command and
+ * answers the device behind the router as it answers the child.
  */
 void parent_start(uint16_t short_addr, uint64_t eui64, uint16_t child_addr, uint8_t parent_info);
 
@@ -88,6 +97,15 @@ void parent_send_transport_key(void);
 
 /* Sets the trust center link key of the child, which parent_start() sets to ZigBeeAlliance09 */
 void parent_set_link_key(const uint8_t *key);
+
+/*
+ * Selects the device that the functions for ZCL, ZDO and Mgmt_Leave_req below send to: the child for
+ * 0, or a device that a router has reported
+ */
+void parent_select(uint64_t eui64);
+
+/* Broadcasts a route request for the selected device, from the stack thread */
+void parent_discover_route(void);
 
 /* Sets the stack compliance revision of Node_Desc_rsp */
 void parent_set_stack_revision(uint8_t revision);

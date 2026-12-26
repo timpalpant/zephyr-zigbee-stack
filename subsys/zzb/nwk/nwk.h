@@ -410,8 +410,8 @@ void zzb_nlme_join_ind(struct zzb_node *node, uint16_t short_addr, uint64_t ext_
 int zzb_nlme_leave_req(struct zzb_node *node, bool rejoin);
 
 /*
- * NLME-LEAVE.request for the child ext_addr. NLME-LEAVE.indication follows when the child has
- * left, or after 10 s. Returns -ENOTCONN on a router that is not started, -ENOENT without such a
+ * NLME-LEAVE.request for the child ext_addr. zzb_nlme_child_leave_ind() follows when the child has
+ * left, or after 10 s. An unauthenticated child is removed at once without it. Returns -ENOTCONN on a router that is not started, -ENOENT without such a
  * child, or an error of zzb_nwk_send_cmd().
  */
 int zzb_nlme_remove_child_req(struct zzb_node *node, uint64_t ext_addr, bool rejoin);
@@ -424,6 +424,10 @@ void zzb_nlme_leave_conf(struct zzb_node *node, uint8_t status);
  * when ext_addr is 0.
  */
 void zzb_nlme_leave_ind(struct zzb_node *node, uint64_t ext_addr, bool rejoin);
+
+/* Defined by APS. NLME-LEAVE.indication for a child, whose entry is removed. */
+void zzb_nlme_child_leave_ind(struct zzb_node *node, uint16_t short_addr, uint64_t ext_addr,
+			      bool rejoin);
 
 /*
  * NLME-RESET.request with WarmStart FALSE: clears the NIB and the tables except the outgoing frame

@@ -46,12 +46,13 @@ static void aging_handler(struct k_work *work)
 	struct zzb_nwk_neighbor *nb;
 
 	while ((nb = find_expired(&node->nwk)) != NULL) {
+		uint16_t short_addr = nb->short_addr;
 		uint64_t ext_addr = nb->ext_addr;
 		bool leaving = nb->leaving;
 
 		zzb_nwk_child_remove(node, nb);
 		if (leaving) {
-			zzb_nlme_leave_ind(node, ext_addr, false);
+			zzb_nlme_child_leave_ind(node, short_addr, ext_addr, false);
 		}
 	}
 
@@ -134,6 +135,12 @@ int zzb_nlme_remove_child_req(struct zzb_node *node, uint64_t ext_addr, bool rej
 
 	if (nb == NULL || !zzb_nwk_is_child(nb)) {
 		return -ENOENT;
+	}
+
+	/* It cannot decrypt the command (R22 3.6.1.10.2) */
+	if (nb->relationship == ZZB_NWK_REL_UNAUTH_CHILD) {
+		zzb_nwk_child_remove(node, nb);
+		return 0;
 	}
 
 	err = zzb_nwk_send_leave_req(node, nb->short_addr, rejoin);

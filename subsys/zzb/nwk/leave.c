@@ -149,10 +149,11 @@ static void neighbor_left(struct zzb_node *node, struct zzb_nwk_neighbor *nb, bo
 
 	if (IS_ENABLED(CONFIG_ZZB_ROUTER_CAPABLE) && zzb_nwk_is_child(nb)) {
 		zzb_nwk_child_remove(node, nb);
-	} else {
-		zzb_nwk_neighbor_remove(nb);
+		zzb_nlme_child_leave_ind(node, short_addr, ext_addr, rejoin);
+		return;
 	}
 
+	zzb_nwk_neighbor_remove(nb);
 	zzb_nlme_leave_ind(node, ext_addr, rejoin);
 	if (parent && node->router) {
 		zzb_nwk_save(node);
@@ -170,7 +171,8 @@ void zzb_nwk_leave_rx(struct zzb_node *node, const struct zzb_nwk_hdr *hdr,
 	struct zzb_nwk_neighbor *nb;
 
 	if (cmd->leave_options & ZZB_NWK_LEAVE_REQUEST) {
-		if (from_parent && hdr->dst == node->nwk.nib.short_addr &&
+		/* A router obeys any neighbor (R22 3.6.1.10.3.1) */
+		if ((from_parent || node->router) && hdr->dst == node->nwk.nib.short_addr &&
 		    node->nwk.op == ZZB_NWK_OP_NONE) {
 			leave_on_request(node, rejoin);
 		}

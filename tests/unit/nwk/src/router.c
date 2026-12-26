@@ -607,7 +607,7 @@ ZTEST(zzb_nwk_router, test_child_ages_after_its_timeout)
 	k_sleep(K_SECONDS(2));
 	zassert_false(is_known(parent->eui64));
 	zassert_equal(zzb_mac_remove_child_fake.arg1_val, DEVICE_SHORT);
-	zassert_equal(zzb_nlme_leave_ind_fake.call_count, 0, "it can be on another parent");
+	zassert_equal(zzb_nlme_child_leave_ind_fake.call_count, 0, "it can be on another parent");
 }
 
 /* nwkEndDeviceTimeoutDefault, 256 minutes, for a child that sends no request */
@@ -658,6 +658,15 @@ ZTEST(zzb_nwk_router, test_unauthenticated_child_is_removed)
 	zassert_false(is_known(NEW_EUI64 + 1));
 }
 
+static void check_child_leave_ind(uint16_t short_addr, bool rejoin)
+{
+	zassert_equal(zzb_nlme_child_leave_ind_fake.call_count, 1);
+	zassert_equal(zzb_nlme_child_leave_ind_fake.arg1_val, short_addr);
+	zassert_equal(zzb_nlme_child_leave_ind_fake.arg2_val, parent->eui64);
+	zassert_equal(zzb_nlme_child_leave_ind_fake.arg3_val, rejoin);
+	zassert_equal(zzb_nlme_leave_ind_fake.call_count, 0);
+}
+
 /* A child that leaves reports it; one that does not is removed after 10 s */
 ZTEST(zzb_nwk_router, test_remove_child)
 {
@@ -678,11 +687,21 @@ ZTEST(zzb_nwk_router, test_remove_child)
 	k_sleep(K_SECONDS(8));
 	zzb_mlme_poll_ind(router, DEVICE_SHORT, true);
 	zassert_true(is_known(parent->eui64));
-	zassert_equal(zzb_nlme_leave_ind_fake.call_count, 0);
+	zassert_equal(zzb_nlme_child_leave_ind_fake.call_count, 0);
 	k_sleep(K_SECONDS(3));
 	zassert_false(is_known(parent->eui64));
-	zassert_equal(zzb_nlme_leave_ind_fake.call_count, 1);
-	zassert_equal(zzb_nlme_leave_ind_fake.arg1_val, parent->eui64);
+	check_child_leave_ind(DEVICE_SHORT, false);
+}
+
+/* R22 3.6.1.10.2: a child without the network key gets no leave command */
+ZTEST(zzb_nwk_router, test_remove_unauthenticated_child)
+{
+	start();
+	associate(NEW_EUI64, CAP_SLEEPY);
+	zassert_ok(zzb_nlme_remove_child_req(router, NEW_EUI64, false));
+	zassert_equal(zzb_mcps_data_req_fake.call_count, 0);
+	zassert_false(is_known(NEW_EUI64));
+	zassert_equal(zzb_nlme_child_leave_ind_fake.call_count, 0);
 }
 
 static int reboot(void)
@@ -796,25 +815,43 @@ ZTEST(zzb_nwk_router, test_parent_leaves)
 	start();
 }
 
-ZTEST(zzb_nwk_router, test_child_leaves)
+static void receive_leave(uint16_t dst, uint8_t options)
 {
 	const struct zzb_nwk_hdr hdr = {
 		.type = ZZB_NWK_FRAME_CMD,
 		.flags = ZZB_NWK_SECURITY | ZZB_NWK_SRC_IEEE,
-		.dst = 0xfffd,
+		.dst = dst,
 		.src = PARENT_SHORT,
 		.radius = 1,
 		.src_ext = parent->eui64,
 	};
-	const struct zzb_nwk_cmd cmd = {.id = ZZB_NWK_CMD_LEAVE};
+	const struct zzb_nwk_cmd cmd = {.id = ZZB_NWK_CMD_LEAVE, .leave_options = options};
 
-	zzb_nwk_neighbor_parent(router)->relationship = ZZB_NWK_REL_CHILD;
 	receive_cmd(router, parent, &hdr, &cmd);
+}
 
-	zassert_equal(zzb_nlme_leave_ind_fake.call_count, 1);
-	zassert_equal(zzb_nlme_leave_ind_fake.arg1_val, parent->eui64);
+ZTEST(zzb_nwk_router, test_child_leaves)
+{
+	zzb_nwk_neighbor_parent(router)->relationship = ZZB_NWK_REL_CHILD;
+	receive_leave(0xfffd, ZZB_NWK_LEAVE_REJOIN);
+
+	check_child_leave_ind(PARENT_SHORT, true);
 	zassert_equal(zzb_mac_remove_child_fake.arg1_val, PARENT_SHORT);
 	zassert_is_null(zzb_nwk_neighbor_find_ext(router, parent->eui64));
+}
+
+/* R22 3.6.1.10.3.1 step 2: a router leaves on the request of any neighbor */
+ZTEST(zzb_nwk_router, test_leave_request_from_a_neighbor)
+{
+	zzb_nwk_neighbor_parent(router)->relationship = ZZB_NWK_REL_SIBLING;
+	receive_leave(0xfffd, ZZB_NWK_LEAVE_REQUEST);
+	zassert_equal(zzb_mcps_data_req_fake.call_count, 0, "a broadcast request");
+
+	receive_leave(CHILD_SHORT, ZZB_NWK_LEAVE_REQUEST);
+	zassert_equal(zzb_mcps_data_req_fake.call_count, 1);
+	zzb_mcps_data_conf(router, sent[0].meta.handle, ZZB_MAC_STATUS_SUCCESS);
+	zassert_equal(zzb_nlme_leave_ind_fake.call_count, 1);
+	zassert_equal(zzb_nlme_leave_ind_fake.arg1_val, 0);
 }
 
 /* The network of a router does not depend on its parent */

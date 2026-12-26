@@ -219,6 +219,33 @@ ZTEST(zzb_zdo_parent, test_mgmt_rtg)
 		       (uint8_t[]){0x27, ZZB_ZDP_NOT_SUPPORTED}, 2);
 }
 
+/* A response holds the records that fit, and StartIndex asks for the others */
+ZTEST(zzb_zdo_parent, test_mgmt_rtg_of_a_full_table)
+{
+	uint8_t req[] = {0x27, 0x00};
+	int i = 0;
+
+	ARRAY_FOR_EACH_PTR(router->nwk.routes, route) {
+		*route = (struct zzb_nwk_route){.in_use = true, .dst = 0x1000 + i++};
+	}
+
+	while (req[1] < ARRAY_SIZE(router->nwk.routes)) {
+		int n = zzb_apsde_data_req_fake.call_count;
+
+		receive(ZZB_ZDP_MGMT_RTG_REQ, NODE_ADDR, req, sizeof(req));
+		zassert_equal(zzb_apsde_data_req_fake.call_count, n + 1);
+		zassert_true(sent[n].len <= ZZB_APS_MAX_ASDU);
+		zassert_equal(sent[n].len, 5 + 5 * sent[n].data[4]);
+		zassert_equal(sent[n].data[2], ARRAY_SIZE(router->nwk.routes));
+		zassert_equal(sent[n].data[3], req[1]);
+		zassert_true(sent[n].data[4] > 0);
+		zassert_equal(sys_get_le16(sent[n].data + 5), 0x1000 + req[1]);
+		req[1] += sent[n].data[4];
+	}
+
+	memset(router->nwk.routes, 0, sizeof(router->nwk.routes));
+}
+
 /* Checks that frame i is a Parent_annce of count children from child first */
 static void check_parent_annce(int i, int first, int count)
 {
@@ -279,7 +306,9 @@ ZTEST(zzb_zdo_parent, test_parent_annce_restarts_the_wait)
 		receive(ZZB_ZDP_PARENT_ANNCE, 0xfffc, annce, sizeof(annce));
 	}
 
+	/* A unicast is no announcement of a router that has just started */
 	k_sleep(K_SECONDS(9));
+	receive(ZZB_ZDP_PARENT_ANNCE, NODE_ADDR, annce, sizeof(annce));
 	zassert_equal(zzb_apsde_data_req_fake.call_count, 0);
 	k_sleep(K_SECONDS(ANNCE_MAX_S - 9));
 	zassert_equal(zzb_apsde_data_req_fake.call_count, 1);
@@ -341,8 +370,11 @@ ZTEST(zzb_zdo_parent, test_parent_annce_rsp)
 	add_child(0);
 	add_child(1)->device_type = ZZB_NWK_DEVICE_ROUTER;
 	receive(ZZB_ZDP_PARENT_ANNCE | ZZB_ZDP_RSP, NODE_ADDR, rsp, sizeof(rsp) - 1);
+	rsp[1] = ZZB_ZDP_NOT_SUPPORTED;
+	receive(ZZB_ZDP_PARENT_ANNCE | ZZB_ZDP_RSP, NODE_ADDR, rsp, sizeof(rsp));
 	zassert_equal(zzb_nwk_child_remove_fake.call_count, 0);
 
+	rsp[1] = ZZB_ZDP_SUCCESS;
 	receive(ZZB_ZDP_PARENT_ANNCE | ZZB_ZDP_RSP, NODE_ADDR, rsp, sizeof(rsp));
 	zassert_equal(zzb_nwk_child_remove_fake.call_count, 1);
 	zassert_equal_ptr(zzb_nwk_child_remove_fake.arg1_val, &router->nwk.neighbors[0]);

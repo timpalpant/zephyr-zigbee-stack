@@ -119,6 +119,20 @@ ZTEST(zzb_mac_coord, test_commands_are_dropped_before_the_start)
 	zassert_equal(zzb_mlme_assoc_ind_fake.call_count, 0);
 }
 
+/* The node listens on another channel during a scan */
+ZTEST(zzb_mac_coord, test_commands_are_dropped_during_a_scan)
+{
+	zzb_mlme_set_assoc_permit(node, true);
+	zassert_ok(zzb_mlme_scan_req(node, BIT(11), 0));
+	k_sleep(K_MSEC(10));
+	receive(assoc_req, sizeof(assoc_req));
+	zassert_equal(zzb_mlme_assoc_ind_fake.call_count, 0);
+
+	k_sleep(K_SECONDS(1));
+	receive(assoc_req, sizeof(assoc_req));
+	zassert_equal(zzb_mlme_assoc_ind_fake.call_count, 1);
+}
+
 ZTEST(zzb_mac_coord, test_association)
 {
 	receive(assoc_req, sizeof(assoc_req));
